@@ -134,6 +134,64 @@ final class UserTasteProfile {
         persist()
     }
 
+    func recordTrackAddedToPlaylist(_ track: VideoItem) {
+        lock.lock()
+        defer { lock.unlock() }
+        let artist = extractArtist(track)
+        let genre = extractGenre(track)
+        if !artist.isEmpty {
+            var aa = artistAffinities[artist] ?? ArtistAffinity(artistName: artist)
+            aa.score += 4.0
+            artistAffinities[artist] = aa
+        }
+        if !genre.isEmpty {
+            var ga = genreAffinities[genre] ?? GenreAffinity(genre: genre)
+            ga.score += 3.0
+            ga.interactionCount += 1
+            genreAffinities[genre] = ga
+        }
+        persist()
+    }
+
+    func recordTrackSkipped(_ track: VideoItem, listenedSec: Double, totalSec: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        let artist = extractArtist(track)
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let ratio = totalSec > 0 ? (listenedSec / totalSec) : 0
+        let isEarly = listenedSec < 30.0 || ratio < 0.30
+        let weight = isEarly ? -2.5 : -0.5
+
+        var ta = trackAffinities[track.id] ?? TrackAffinity(trackId: track.id, title: track.title, artist: artist, lastPlayedMs: now)
+        ta.skipCount += 1
+        trackAffinities[track.id] = ta
+
+        if !artist.isEmpty {
+            var aa = artistAffinities[artist] ?? ArtistAffinity(artistName: artist, lastInteractedMs: now)
+            aa.skipCount += 1
+            aa.score = max(0.0, aa.score + weight)
+            artistAffinities[artist] = aa
+        }
+        persist()
+    }
+
+    func recordTrackDisliked(_ track: VideoItem) {
+        lock.lock()
+        defer { lock.unlock() }
+        let artist = extractArtist(track)
+        var ta = trackAffinities[track.id] ?? TrackAffinity(trackId: track.id, title: track.title, artist: artist)
+        ta.isDisliked = true
+        trackAffinities[track.id] = ta
+        hiddenTrackIds.insert(track.id)
+        if !artist.isEmpty {
+            var aa = artistAffinities[artist] ?? ArtistAffinity(artistName: artist)
+            aa.dislikeCount += 1
+            aa.score = max(0.0, aa.score - 8.0)
+            artistAffinities[artist] = aa
+        }
+        persist()
+    }
+
     func hideTrack(_ trackId: String) {
         lock.lock()
         hiddenTrackIds.insert(trackId)

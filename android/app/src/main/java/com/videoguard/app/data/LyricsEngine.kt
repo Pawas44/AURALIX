@@ -56,6 +56,8 @@ object LyricsEngine {
         return SongMetadataExtractor.cleanArtistString(name)
     }
 
+    private const val LYRICS_CACHE_VERSION = 2
+
     fun getLyricsFromDisk(context: Context, videoId: String): LyricsResult? {
         if (videoId.isBlank()) return null
         return try {
@@ -64,10 +66,17 @@ object LyricsEngine {
             if (!file.exists()) return null
             val raw = file.readText()
             val json = JSONObject(raw)
+            val cacheVersion = json.optInt("cacheVersion", 1)
+            val isUserSelected = json.optBoolean("isUserSelected", false)
+            val source = json.optString("source", "")
+            // Auto-heal old unvalidated auto-fetched disk cache entries while preserving user-chosen lyrics
+            if (cacheVersion < LYRICS_CACHE_VERSION && !isUserSelected && !source.startsWith("Custom")) {
+                return null
+            }
             val isSynced = json.optBoolean("isSynced", false)
             val isEstimated = json.optBoolean("isEstimated", false)
             val confidenceScore = json.optInt("confidenceScore", 100)
-            val source = json.optString("source", if (isEstimated) "Estimated Sync" else "LRCLIB")
+            val resolvedSource = source.ifBlank { if (isEstimated) "Estimated Sync" else "LRCLIB" }
             val plainLyrics = json.optString("plainLyrics", "")
             val linesArray = json.optJSONArray("lines") ?: JSONArray()
             val lines = mutableListOf<LyricLine>()
@@ -88,7 +97,7 @@ object LyricsEngine {
                     isSynced = isSynced,
                     isEstimated = isEstimated,
                     confidenceScore = confidenceScore,
-                    source = source
+                    source = resolvedSource
                 )
             } else null
         } catch (e: Exception) {
@@ -96,13 +105,15 @@ object LyricsEngine {
         }
     }
 
-    fun saveLyricsToDisk(context: Context, videoId: String, result: LyricsResult) {
+    fun saveLyricsToDisk(context: Context, videoId: String, result: LyricsResult, isUserSelected: Boolean = false) {
         if (videoId.isBlank()) return
         try {
             val dir = File(context.filesDir, "lyrics_cache")
             if (!dir.exists()) dir.mkdirs()
             val file = File(dir, "$videoId.json")
             val json = JSONObject().apply {
+                put("cacheVersion", LYRICS_CACHE_VERSION)
+                put("isUserSelected", isUserSelected || result.source.startsWith("Custom"))
                 put("isSynced", result.isSynced)
                 put("isEstimated", result.isEstimated)
                 put("confidenceScore", result.confidenceScore)
@@ -173,106 +184,85 @@ object LyricsEngine {
         var bestCandidate: LyricsResult? = null
         var bestCandidateScore = -1
 
-        // -------------------------------------------------------------
-        // Priority 1: Exact Song Name + Actual Artist (GET & Structured)
-        // -------------------------------------------------------------
-        if (primaryArtist.isNotBlank() && meta.isArtistConfident) {
-            // Direct GET from LRCLib
-            val direct = tryGetLrc(cleanTitle, primaryArtist, durationSeconds)
-            if (direct != null) {
-                if (direct.isSynced && direct.confidenceScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-                    return@withContext cacheAndReturn(direct)
+        val channelCandidates = if (channelName.isNotBlank() && !SongMetadataExtractor.isLabelOrChannel(channelName)) {
+            SongMetadataExtractor.splitArtists(channelName)
+        } else emptyList()
+
+        val allArtistsToTry = (listOfNotNull(primaryArtist.takeIf { it.isNotBlank() }) +
+            meta.featuredArtists + channelCandidates).distinct()
+
+        val considerCandidate: (LyricsResult?) -> Boolean = { cand ->
+            if (cand != null) {
+                if (cand.confidenceScore > bestCandidateScore ||
+                    (cand.confidenceScore == bestCandidateScore && cand.isSynced && bestCandidate?.isSynced != true)
+                ) {
+                    bestCandidate = cand
+                    bestCandidateScore = cand.confidenceScore
                 }
-                if (direct.confidenceScore > bestCandidateScore) {
-                    bestCandidate = direct
-                    bestCandidateScore = direct.confidenceScore
-                }
+                cand.isSynced && cand.confidenceScore >= LyricsMatchScorer.HIGH_CONFIDENCE_THRESHOLD
+            } else false
+        }
+
+        // -------------------------------------------------------------
+        // Priority 1: Exact Song Name + Actual Artist (Duration-Aware GET & Structured Search)
+        // -------------------------------------------------------------
+        for (art in allArtistsToTry) {
+            val direct = tryGetLrc(
+                title = cleanTitle,
+                artist = art,
+                duration = durationSeconds,
+                additionalExpectedArtists = allArtistsToTry,
+                expectedVersion = meta.version
+            )
+            if (considerCandidate(direct)) {
+                return@withContext cacheAndReturn(direct!!)
             }
 
-            // Structured Search on LRCLib (track_name + artist_name)
             val structuredSearch = trySearchLrcStructured(
                 cleanTitle = cleanTitle,
-                artist = primaryArtist,
-                actualDuration = durationSeconds
+                artist = art,
+                actualDuration = durationSeconds,
+                additionalExpectedArtists = allArtistsToTry,
+                expectedVersion = meta.version
             )
-            if (structuredSearch != null) {
-                if (structuredSearch.isSynced && structuredSearch.confidenceScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-                    return@withContext cacheAndReturn(structuredSearch)
-                }
-                if (structuredSearch.confidenceScore > bestCandidateScore) {
-                    bestCandidate = structuredSearch
-                    bestCandidateScore = structuredSearch.confidenceScore
-                }
+            if (considerCandidate(structuredSearch)) {
+                return@withContext cacheAndReturn(structuredSearch!!)
             }
         }
 
         // -------------------------------------------------------------
-        // Priority 2: Exact Song Name + Artist + Lyrics Query
+        // Priority 2: Song Name + Artist Free-Text Search on LRCLIB
         // -------------------------------------------------------------
-        val allArtistsToTry = mutableListOf<String>()
-        if (primaryArtist.isNotBlank()) allArtistsToTry.add(primaryArtist)
-        allArtistsToTry.addAll(meta.featuredArtists)
-
-        for (art in allArtistsToTry.distinct()) {
-            val q = "$cleanTitle $art".trim()
+        val normalizedQueryTitle = SongTitleNormalizer.normalizeForSearch(cleanTitle).ifBlank { cleanTitle }
+        for (art in allArtistsToTry) {
+            val q = "$normalizedQueryTitle $art".trim()
             val searched = trySearchLrcQuery(
                 query = q,
                 expectedTitle = cleanTitle,
                 expectedArtist = art,
-                actualDuration = durationSeconds
+                actualDuration = durationSeconds,
+                additionalExpectedArtists = allArtistsToTry,
+                expectedVersion = meta.version
             )
-            if (searched != null) {
-                if (searched.isSynced && searched.confidenceScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-                    return@withContext cacheAndReturn(searched)
-                }
-                if (searched.confidenceScore > bestCandidateScore) {
-                    bestCandidate = searched
-                    bestCandidateScore = searched.confidenceScore
-                }
-            }
-
-            // Also try with "Lyrics" appended
-            val qLyrics = "$cleanTitle $art Lyrics".trim()
-            val searchedLyrics = trySearchLrcQuery(
-                query = qLyrics,
-                expectedTitle = cleanTitle,
-                expectedArtist = art,
-                actualDuration = durationSeconds
-            )
-            if (searchedLyrics != null) {
-                if (searchedLyrics.isSynced && searchedLyrics.confidenceScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-                    return@withContext cacheAndReturn(searchedLyrics)
-                }
-                if (searchedLyrics.confidenceScore > bestCandidateScore) {
-                    bestCandidate = searchedLyrics
-                    bestCandidateScore = searchedLyrics.confidenceScore
-                }
+            if (considerCandidate(searched)) {
+                return@withContext cacheAndReturn(searched!!)
             }
         }
 
         // -------------------------------------------------------------
-        // Priority 3: Search using normalized Song Title only
-        // (Crucial if artist is unknown or label was stripped)
+        // Priority 3: YouTube Music Official Native Lyrics (Tied directly to exact videoId!)
+        // Check YTM native lyrics BEFORE risking an unattributed title-only LRCLIB guess
         // -------------------------------------------------------------
-        val searchTitleOnly = trySearchLrcQuery(
-            query = cleanTitle,
-            expectedTitle = cleanTitle,
-            expectedArtist = primaryArtist,
-            actualDuration = durationSeconds
-        )
-        if (searchTitleOnly != null) {
-            if (searchTitleOnly.isSynced && searchTitleOnly.confidenceScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-                return@withContext cacheAndReturn(searchTitleOnly)
-            }
-            if (searchTitleOnly.confidenceScore > bestCandidateScore) {
-                bestCandidate = searchTitleOnly
-                bestCandidateScore = searchTitleOnly.confidenceScore
+        if (bestCandidate != null && bestCandidateScore >= LyricsMatchScorer.HIGH_CONFIDENCE_THRESHOLD - 4) {
+            val winner = bestCandidate!!
+            return@withContext if (!winner.isSynced && winner.plainLyrics.isNotBlank()) {
+                val durationSynced = LyricsSyncEngine.calculateEstimatedSync(winner.plainLyrics, durationSeconds)
+                cacheAndReturn(durationSynced.copy(confidenceScore = winner.confidenceScore, source = "LRCLIB (Estimated)"))
+            } else {
+                cacheAndReturn(winner)
             }
         }
 
-        // -------------------------------------------------------------
-        // Priority 4: YouTube Music Official Native Lyrics
-        // -------------------------------------------------------------
         if (videoId.isNotBlank()) {
             val ytmLyrics = fetchYouTubeMusicOfficialLyrics(videoId, durationSeconds)
             if (ytmLyrics != null) {
@@ -280,31 +270,54 @@ object LyricsEngine {
             }
         }
 
-        // If we found an acceptable candidate (with plain lyrics or fallback sync)
+        // -------------------------------------------------------------
+        // Priority 4: Strict Title-Only LRCLIB Search (Last resort when artist missing/mismatched)
+        // -------------------------------------------------------------
+        val searchTitleOnly = trySearchLrcQuery(
+            query = normalizedQueryTitle,
+            expectedTitle = cleanTitle,
+            expectedArtist = primaryArtist,
+            actualDuration = durationSeconds,
+            additionalExpectedArtists = allArtistsToTry,
+            expectedVersion = meta.version
+        )
+        considerCandidate(searchTitleOnly)
+
+        // If we found an acceptable candidate with adequate confidence
         if (bestCandidate != null && bestCandidateScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-            // If candidate is not already timestamped, apply Duration-Aware Sync
-            return@withContext if (!bestCandidate.isSynced && bestCandidate.plainLyrics.isNotBlank()) {
-                val durationSynced = LyricsSyncEngine.calculateEstimatedSync(bestCandidate.plainLyrics, durationSeconds)
-                cacheAndReturn(durationSynced.copy(source = "LRCLIB (Estimated)"))
+            val winner = bestCandidate!!
+            return@withContext if (!winner.isSynced && winner.plainLyrics.isNotBlank()) {
+                val durationSynced = LyricsSyncEngine.calculateEstimatedSync(winner.plainLyrics, durationSeconds)
+                cacheAndReturn(durationSynced.copy(confidenceScore = winner.confidenceScore, source = "LRCLIB (Estimated)"))
             } else {
-                cacheAndReturn(bestCandidate)
+                cacheAndReturn(winner)
             }
         }
 
-        // No acceptable match found with adequate confidence
-        memoryCache[cacheKey] = null
+        // Do not persist failed/unmatched nil permanently if duration wasn't known yet
+        if (durationSeconds > 10) {
+            memoryCache[cacheKey] = null
+        }
         return@withContext null
     }
 
-    private fun tryGetLrc(title: String, artist: String, duration: Int): LyricsResult? {
+    private fun tryGetLrc(
+        title: String,
+        artist: String,
+        duration: Int,
+        additionalExpectedArtists: List<String> = emptyList(),
+        expectedVersion: String = ""
+    ): LyricsResult? {
         if (title.isBlank()) return null
         return try {
             val encT = URLEncoder.encode(title, "UTF-8")
             val encA = URLEncoder.encode(artist, "UTF-8")
-            // Query by track and artist without strict duration first (avoids 404 from music video intro/outro differences)
-            var jsonStr = httpGet("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA")
-            if (jsonStr.isBlank() && duration > 0) {
-                jsonStr = httpGet("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA&duration=$duration")
+            // Prefer duration-constrained lookup first when duration is known so exact cut is matched
+            var jsonStr = if (duration > 0) {
+                httpGet("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA&duration=$duration")
+            } else ""
+            if (jsonStr.isBlank()) {
+                jsonStr = httpGet("https://lrclib.net/api/get?track_name=$encT&artist_name=$encA")
             }
             if (jsonStr.isNotBlank() && jsonStr.startsWith("{")) {
                 val json = JSONObject(jsonStr)
@@ -313,6 +326,7 @@ object LyricsEngine {
                 val candDur = json.optDouble("duration", 0.0).toInt()
                 val synced = json.optString("syncedLyrics", "")
                 val plain = json.optString("plainLyrics", "")
+                val isInstrumental = json.optBoolean("instrumental", false)
 
                 val scored = LyricsMatchScorer.scoreCandidate(
                     candidateTitle = candTitle,
@@ -321,7 +335,10 @@ object LyricsEngine {
                     hasSynced = synced.isNotBlank(),
                     expectedTitle = title,
                     expectedArtist = artist,
-                    actualDurationSeconds = duration
+                    actualDurationSeconds = duration,
+                    additionalExpectedArtists = additionalExpectedArtists,
+                    expectedVersion = expectedVersion,
+                    isInstrumentalCandidate = isInstrumental
                 )
 
                 if (scored.isAcceptable) {
@@ -333,22 +350,35 @@ object LyricsEngine {
         }
     }
 
-    private fun trySearchLrcStructured(cleanTitle: String, artist: String, actualDuration: Int): LyricsResult? {
+    private fun trySearchLrcStructured(
+        cleanTitle: String,
+        artist: String,
+        actualDuration: Int,
+        additionalExpectedArtists: List<String> = emptyList(),
+        expectedVersion: String = ""
+    ): LyricsResult? {
         return try {
             val encT = URLEncoder.encode(cleanTitle, "UTF-8")
             val encA = URLEncoder.encode(artist, "UTF-8")
             val urlStr = "https://lrclib.net/api/search?track_name=$encT&artist_name=$encA"
-            evaluateSearchJson(urlStr, cleanTitle, artist, actualDuration)
+            evaluateSearchJson(urlStr, cleanTitle, artist, actualDuration, additionalExpectedArtists, expectedVersion)
         } catch (e: Exception) {
             null
         }
     }
 
-    private fun trySearchLrcQuery(query: String, expectedTitle: String, expectedArtist: String, actualDuration: Int): LyricsResult? {
+    private fun trySearchLrcQuery(
+        query: String,
+        expectedTitle: String,
+        expectedArtist: String,
+        actualDuration: Int,
+        additionalExpectedArtists: List<String> = emptyList(),
+        expectedVersion: String = ""
+    ): LyricsResult? {
         return try {
             val encQ = URLEncoder.encode(query, "UTF-8")
             val urlStr = "https://lrclib.net/api/search?q=$encQ"
-            evaluateSearchJson(urlStr, expectedTitle, expectedArtist, actualDuration)
+            evaluateSearchJson(urlStr, expectedTitle, expectedArtist, actualDuration, additionalExpectedArtists, expectedVersion)
         } catch (e: Exception) {
             null
         }
@@ -358,14 +388,17 @@ object LyricsEngine {
         urlStr: String,
         expectedTitle: String,
         expectedArtist: String,
-        actualDuration: Int
+        actualDuration: Int,
+        additionalExpectedArtists: List<String> = emptyList(),
+        expectedVersion: String = ""
     ): LyricsResult? {
         val jsonStr = httpGet(urlStr)
         if (jsonStr.isBlank() || !jsonStr.startsWith("[")) return null
         val arr = JSONArray(jsonStr)
 
         var bestObj: JSONObject? = null
-        var highestScore = -1
+        var bestConfidence = -1
+        var highestEffectiveScore = -1
 
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
@@ -374,6 +407,7 @@ object LyricsEngine {
             val candDur = obj.optDouble("duration", 0.0).toInt()
             val synced = obj.optString("syncedLyrics", "")
             val plain = obj.optString("plainLyrics", "")
+            val isInstrumental = obj.optBoolean("instrumental", false)
 
             if (synced.isBlank() && plain.isBlank()) continue
 
@@ -384,20 +418,24 @@ object LyricsEngine {
                 hasSynced = synced.isNotBlank(),
                 expectedTitle = expectedTitle,
                 expectedArtist = expectedArtist,
-                actualDurationSeconds = actualDuration
+                actualDurationSeconds = actualDuration,
+                additionalExpectedArtists = additionalExpectedArtists,
+                expectedVersion = expectedVersion,
+                isInstrumentalCandidate = isInstrumental
             )
 
-            // Give substantial priority to real timestamped synced lyrics over plain text
-            val effectiveScore = scored.totalConfidenceScore + (if (synced.isNotBlank()) 50 else 0)
+            // Synced bonus acts as tie-breaker (+8), never overriding true artist/title/duration accuracy
+            val effectiveScore = scored.totalConfidenceScore + (if (synced.isNotBlank()) 8 else 0)
 
-            if (scored.isAcceptable && effectiveScore > highestScore) {
-                highestScore = effectiveScore
+            if (scored.isAcceptable && effectiveScore > highestEffectiveScore) {
+                highestEffectiveScore = effectiveScore
+                bestConfidence = scored.totalConfidenceScore
                 bestObj = obj
             }
         }
 
         return if (bestObj != null) {
-            parseLrcResponse(bestObj, actualDuration, highestScore)
+            parseLrcResponse(bestObj, actualDuration, bestConfidence)
         } else null
     }
 

@@ -66,6 +66,13 @@ class MediaPlaybackService: ObservableObject {
     private var offlineAudioPlayer: AVAudioPlayer? = nil
     @Published var isOfflineModeActive: Bool = false
 
+    // Personalized Radio & Continuous Up Next trackers
+    @Published var isLoadingUpNext: Bool = false
+    private var isPersonalizedRadioMode: Bool = false
+    private var recentPlayedTrackIds: [String] = []
+    private var sessionBlockedIds: Set<String> = []
+    private var sessionBlockedKeys: Set<String> = []
+
     private init() {
         activateAudioSessionIfNeeded()
         setupRemoteCommands()
@@ -262,8 +269,18 @@ class MediaPlaybackService: ObservableObject {
         stopOfflinePlayback()
     }
 
-    func playTrack(_ track: VideoItem, queue: [VideoItem] = []) {
+    func playTrack(_ track: VideoItem, queue: [VideoItem] = [], preserveQueueMode: Bool = false) {
         DispatchQueue.main.async {
+            if let prev = self.currentTrack, prev.id != track.id {
+                let dur = self.durationSeconds
+                let pos = self.currentTimeSeconds
+                if dur > 10.0 && (pos / dur >= 0.85 || (dur - pos) <= 4.0) {
+                    UserTasteProfile.shared.recordTrackCompleted(prev)
+                } else if pos > 1.0 {
+                    UserTasteProfile.shared.recordTrackSkipped(prev, listenedSec: pos, totalSec: dur)
+                }
+            }
+
             // Guarantee previous audio source is 100% stopped and released before new track starts
             self.stopAllAudioSources()
 
@@ -275,22 +292,41 @@ class MediaPlaybackService: ObservableObject {
             self.currentTimeSeconds = 0
             self.durationSeconds = Double(self.parseDuration(track.duration)) / 1000.0
 
+            if !self.recentPlayedTrackIds.contains(track.id) {
+                self.recentPlayedTrackIds.append(track.id)
+                if self.recentPlayedTrackIds.count > 40 {
+                    self.recentPlayedTrackIds.removeFirst()
+                }
+            }
+
             UserDataRepository.shared.addToHistory(track)
+            UserTasteProfile.shared.recordTrackStarted(track)
 
             let isDownloaded = UserDataRepository.shared.isDownloaded(id: track.id)
 
             if !isDownloaded {
                 if !queue.isEmpty {
-                    self.playbackQueue = queue
-                    if queue.count <= 2 {
-                        self.checkAndFetchSimilarTracks(for: track)
+                    if !preserveQueueMode {
+                        // Single-track queues represent standalone plays (build personalized taste queue);
+                        // multi-track queues represent explicit Playlists, Albums, or Mixtapes.
+                        self.isPersonalizedRadioMode = (queue.count <= 1)
                     }
+                    self.playbackQueue = queue
+                    self.replenishQueueIfNeeded(for: track)
                 } else if !self.playbackQueue.contains(where: { $0.id == track.id }) {
+                    if !preserveQueueMode {
+                        self.isPersonalizedRadioMode = true
+                    }
                     self.playbackQueue = [track]
-                    self.checkAndFetchSimilarTracks(for: track)
+                    self.replenishQueueIfNeeded(for: track)
+                } else {
+                    self.replenishQueueIfNeeded(for: track)
                 }
             } else {
                 if !queue.isEmpty {
+                    if !preserveQueueMode {
+                        self.isPersonalizedRadioMode = (queue.count <= 1)
+                    }
                     self.playbackQueue = queue
                 } else if !self.playbackQueue.contains(where: { $0.id == track.id }) {
                     self.playbackQueue = [track]
@@ -516,31 +552,257 @@ class MediaPlaybackService: ObservableObject {
 
     private var isFetchingSimilar = false
 
-    func checkAndFetchSimilarTracks(for track: VideoItem) {
-        guard !isFetchingSimilar && !isOfflineModeActive else { return }
+    private func cleanSongTitle(_ raw: String) -> String {
+        let lower = raw.lowercased()
+            .replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"\[[^\]]*\]"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)\b(official|video|audio|lyrics?|remix|hd|4k|song|full video|dance|dj|status|ringtone|slowed|reverb)\b"#, with: " ", options: .regularExpression)
+        return SongTitleNormalizer.cleanPunctuation(lower)
+    }
+
+    private func normalizeSongKey(_ title: String, _ artist: String) -> String {
+        let cleanTitle = cleanSongTitle(title).replacingOccurrences(of: " ", with: "")
+        let cleanArtist = SongTitleNormalizer.cleanPunctuation(artist.lowercased()).replacingOccurrences(of: " ", with: "")
+        return "\(cleanTitle)|\(cleanArtist)"
+    }
+
+    func dontPlayTrack(_ track: VideoItem) {
+        DispatchQueue.main.async {
+            self.sessionBlockedIds.insert(track.id)
+            UserTasteProfile.shared.hideTrack(track.id)
+            let key = self.normalizeSongKey(track.title, track.artist)
+            if !key.isEmpty {
+                self.sessionBlockedKeys.insert(key)
+            }
+            self.playbackQueue.removeAll { item in
+                item.id == track.id || (!key.isEmpty && self.normalizeSongKey(item.title, item.artist) == key)
+            }
+            if self.currentTrack?.id == track.id {
+                self.nextTrack()
+            } else if let cur = self.currentTrack {
+                self.replenishQueueIfNeeded(for: cur)
+            }
+        }
+    }
+
+    func replenishQueueIfNeeded(for track: VideoItem) {
+        guard isAutoplayEnabled, !isFetchingSimilar, !isOfflineModeActive else { return }
+        let queue = playbackQueue
+        guard let idx = queue.firstIndex(where: { $0.id == track.id }) else { return }
+        let shouldReplenish: Bool
+        if isPersonalizedRadioMode {
+            shouldReplenish = idx >= max(0, queue.count - 3)
+        } else {
+            // Playlist / Album / Mixtape Integrity Rule: only replenish at the very end
+            shouldReplenish = (idx == queue.count - 1)
+        }
+        if shouldReplenish {
+            checkAndFetchSimilarTracks(for: track)
+        }
+    }
+
+    func checkAndFetchSimilarTracks(for track: VideoItem, onComplete: (([VideoItem]) -> Void)? = nil) {
+        guard isAutoplayEnabled, !isFetchingSimilar, !isOfflineModeActive else {
+            onComplete?(playbackQueue)
+            return
+        }
         isFetchingSimilar = true
+        DispatchQueue.main.async {
+            self.isLoadingUpNext = true
+        }
+
         Task {
-            let similar = await YouTubeSearchEngine.getRelatedVideos(video: track, isMusicOnly: true)
-            let existingIds = Set(self.playbackQueue.map { $0.id })
-            let newUnique = similar.filter { !existingIds.contains($0.id) }
-            if !newUnique.isEmpty {
-                await MainActor.run {
-                    self.playbackQueue.append(contentsOf: newUnique)
+            let currentQueue = await MainActor.run { self.playbackQueue }
+            let effectiveSeed = currentQueue.last ?? track
+            let profile = UserTasteProfile.shared
+
+            let (userHistory, userPlaylists, smartFeed, syncFeed, blockedSnapshot, blockedKeySnapshot, recentSnapshot) = await MainActor.run {
+                (
+                    UserDataRepository.shared.watchHistory,
+                    UserDataRepository.shared.playlists,
+                    RecommendationEngine.shared.feedState,
+                    YouTubeSyncEngine.shared.musicFeed,
+                    self.sessionBlockedIds,
+                    self.sessionBlockedKeys,
+                    self.recentPlayedTrackIds
+                )
+            }
+
+            let likedTracks = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+            let topUserArtists = profile.getTopArtists(limit: 3)
+                .map { $0.artistName }
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !profile.isArtistHidden($0) }
+            let topUserGenres = profile.getTopGenres(limit: 2)
+                .map { $0.genre }
+                .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+            // Fetch Song Radio + User Taste Artist/Genre Discovery concurrently
+            async let radioTask = YouTubeSearchEngine.getSongRadio(videoId: effectiveSeed.id)
+            async let tasteSearchTask: [VideoItem] = {
+                var list: [VideoItem] = []
+                let seedArtistClean = profile.extractArtist(effectiveSeed)
+                let prefArtist = topUserArtists.first(where: { $0.caseInsensitiveCompare(seedArtistClean) != .orderedSame }) ?? topUserArtists.first
+                if let art = prefArtist, !art.isEmpty {
+                    let res = await YouTubeSearchEngine.searchVideos(query: "\(art) songs", isMusicOnly: true, page: 0)
+                    list.append(contentsOf: res.prefix(12))
+                }
+                if let genre = topUserGenres.first, !genre.isEmpty, list.count < 10 {
+                    let gRes = await YouTubeSearchEngine.searchVideos(query: "\(genre) top songs", isMusicOnly: true, page: 0)
+                    list.append(contentsOf: gRes.prefix(10))
+                }
+                return list
+            }()
+
+            let radioTracks = await radioTask
+            var radioRankMap: [String: Int] = [:]
+            for (idx, item) in radioTracks.enumerated() where radioRankMap[item.id] == nil {
+                radioRankMap[item.id] = idx
+            }
+
+            var rawCandidates: [VideoItem] = []
+            rawCandidates.append(contentsOf: radioTracks)
+            rawCandidates.append(contentsOf: smartFeed.recommendedForYou)
+            rawCandidates.append(contentsOf: smartFeed.madeForYou)
+            rawCandidates.append(contentsOf: smartFeed.discoverWeekly)
+            rawCandidates.append(contentsOf: smartFeed.trendingInFavouriteGenres)
+            rawCandidates.append(contentsOf: smartFeed.hiddenGems)
+            if let because = smartFeed.becauseYouListenedTo {
+                rawCandidates.append(contentsOf: because.tracks)
+            }
+            for mix in smartFeed.dailyMixes {
+                rawCandidates.append(contentsOf: mix.tracks)
+            }
+            rawCandidates.append(contentsOf: syncFeed.quickPicks)
+            rawCandidates.append(contentsOf: syncFeed.listenAgain)
+            rawCandidates.append(contentsOf: await tasteSearchTask)
+
+            if rawCandidates.count < 10 {
+                let relatedFallback = await YouTubeSearchEngine.getRelatedVideos(video: effectiveSeed, isMusicOnly: true)
+                rawCandidates.append(contentsOf: relatedFallback)
+            }
+            if rawCandidates.count < 6 {
+                rawCandidates.append(contentsOf: VideoRepository.getMusicTracks())
+            }
+
+            // Build User Taste Centroid
+            var weightedUserTracks: [(VideoItem, Double)] = likedTracks.prefix(25).map { ($0, 3.0) }
+            for (idx, trk) in userHistory.prefix(20).enumerated() {
+                let w = max(0.5, 2.0 * (1.0 - Double(idx) * 0.04))
+                weightedUserTracks.append((trk, w))
+            }
+            let hasTasteHistory = !weightedUserTracks.isEmpty || !profile.artistAffinities.isEmpty
+            let userCentroid = hasTasteHistory ? SongSimilarityEngine.computeProfileCentroid(weightedUserTracks) : []
+
+            var existingIds = Set(currentQueue.map { $0.id })
+            existingIds.formUnion(blockedSnapshot)
+            existingIds.insert(effectiveSeed.id)
+
+            var existingTitles = Set(currentQueue.map { cleanSongTitle($0.title) }.filter { $0.count >= 3 })
+            let seedTitleClean = cleanSongTitle(effectiveSeed.title)
+            if seedTitleClean.count >= 3 { existingTitles.insert(seedTitleClean) }
+
+            var seenCand = Set<String>()
+            let filteredCandidates = rawCandidates.filter { cand in
+                guard seenCand.insert(cand.id).inserted else { return false }
+                guard !existingIds.contains(cand.id) else { return false }
+                let art = profile.extractArtist(cand)
+                if profile.isTrackHidden(cand.id) || profile.isArtistHidden(art) { return false }
+                let k = normalizeSongKey(cand.title, cand.artist)
+                if !k.isEmpty && blockedKeySnapshot.contains(k) { return false }
+                let tl = cand.title.lowercased()
+                if tl.contains("reaction") || tl.contains("interview") || tl.contains("podcast") { return false }
+                return true
+            }
+
+            let recentSet = Set(recentSnapshot)
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            let fourHoursMs: Int64 = 4 * 60 * 60 * 1000
+
+            let scored = filteredCandidates.map { cand -> (VideoItem, Double) in
+                let candArtist = profile.extractArtist(cand)
+                let candGenre = profile.extractGenre(cand)
+
+                let seedSim = SongSimilarityEngine.computeSimilarity(effectiveSeed, cand)
+                let radioScore = radioRankMap[cand.id].map { max(0.35, 1.0 - Double($0) * 0.03) } ?? 0.0
+                let vibeScore = (seedSim * 0.65) + (radioScore * 0.35)
+
+                let baseScore: Double
+                if hasTasteHistory {
+                    let artistScore = min(1.0, max(0.0, profile.getArtistAffinity(candArtist) / 20.0))
+                    let genreScore = min(1.0, max(0.0, profile.getGenreAffinity(candGenre) / 15.0))
+                    let moodScore = min(1.0, max(0.0, (profile.moodAffinities[cand.mood] ?? 0.0) / 8.0))
+                    let vec = SongSimilarityEngine.extractFeatureVector(cand)
+                    let centroidSim = SongSimilarityEngine.cosineSimilarity(vec, userCentroid)
+                    let tasteScore = (artistScore * 0.35) + (genreScore * 0.25) + (moodScore * 0.10) + (centroidSim * 0.30)
+                    baseScore = (tasteScore * 0.52) + (vibeScore * 0.48)
+                } else {
+                    baseScore = vibeScore
+                }
+
+                let lastPlayed = profile.trackAffinities[cand.id]?.lastPlayedMs ?? 0
+                let isRecent = recentSet.contains(cand.id) || (lastPlayed > 0 && (nowMs - lastPlayed) < fourHoursMs)
+                let musicBoost = cand.isMusicTrack ? 1.0 : 0.65
+                let recencyPenalty = isRecent ? 0.25 : 1.0
+
+                return (cand, baseScore * musicBoost * recencyPenalty)
+            }.sorted { $0.1 > $1.1 }.map { $0.0 }
+
+            let seedArtist = (effectiveSeed.artist.isEmpty ? effectiveSeed.channelName : effectiveSeed.artist).lowercased().trimmingCharacters(in: .whitespaces)
+            var artistCounts: [String: Int] = [:]
+            var accepted: [VideoItem] = []
+
+            let ordered = isShuffled ? Array(scored.prefix(24)).shuffled() : scored
+            for cand in ordered {
+                let cTitle = cleanSongTitle(cand.title)
+                if cTitle.count >= 3 {
+                    let isDup = existingTitles.contains { ex in
+                        ex == cTitle || (cTitle.count >= 5 && ex.contains(cTitle)) || (ex.count >= 5 && cTitle.contains(ex))
+                    }
+                    if isDup { continue }
+                }
+
+                let candArt = (cand.artist.isEmpty ? cand.channelName : cand.artist).lowercased().trimmingCharacters(in: .whitespaces)
+                let isFav = (!seedArtist.isEmpty && (candArt.contains(seedArtist) || seedArtist.contains(candArt))) ||
+                    topUserArtists.contains { candArt.contains($0.lowercased()) }
+                let maxCap = isFav ? 3 : 2
+                let count = artistCounts[candArt, default: 0]
+                if count < maxCap {
+                    artistCounts[candArt] = count + 1
+                    accepted.append(cand)
+                    if cTitle.count >= 3 { existingTitles.insert(cTitle) }
+                    if accepted.count >= 12 { break }
                 }
             }
-            self.isFetchingSimilar = false
+
+            let diversified = SongDeduplicationEngine.ensureNoConsecutiveDuplicates(accepted)
+            await MainActor.run {
+                if !diversified.isEmpty {
+                    let liveExisting = Set(self.playbackQueue.map { $0.id })
+                    let finalAdd = diversified.filter { !liveExisting.contains($0.id) }
+                    self.playbackQueue.append(contentsOf: finalAdd)
+                }
+                self.isFetchingSimilar = false
+                self.isLoadingUpNext = false
+                onComplete?(self.playbackQueue)
+            }
         }
     }
 
     func nextTrack() {
         guard let current = currentTrack else { return }
 
+        if isSongFinished() {
+            UserTasteProfile.shared.recordTrackCompleted(current)
+        } else {
+            UserTasteProfile.shared.recordTrackSkipped(current, listenedSec: currentTimeSeconds, totalSec: durationSeconds)
+        }
+
         if isOfflineModeActive {
             let offlineList = UserDataRepository.shared.offlineTracks
             if !offlineList.isEmpty {
                 let idx = offlineList.firstIndex(where: { $0.id == current.id }) ?? -1
                 let nextIdx = (idx >= 0 && idx < offlineList.count - 1) ? idx + 1 : 0
-                playTrack(offlineList[nextIdx], queue: offlineList)
+                playTrack(offlineList[nextIdx], queue: offlineList, preserveQueueMode: true)
             } else {
                 seekTo(seconds: 0)
             }
@@ -552,16 +814,31 @@ class MediaPlaybackService: ObservableObject {
         if isShuffled && queue.count > 1 {
             let candidates = queue.filter { $0.id != current.id }
             if let randomTrack = candidates.randomElement() {
-                playTrack(randomTrack, queue: queue)
+                playTrack(randomTrack, queue: queue, preserveQueueMode: true)
+                replenishQueueIfNeeded(for: randomTrack)
                 return
             }
         }
         let idx = queue.firstIndex(where: { $0.id == current.id }) ?? -1
-        if idx >= queue.count - 2 || queue.count <= 2 {
-            checkAndFetchSimilarTracks(for: current)
+        if idx >= 0 && idx < queue.count - 1 {
+            let nextItem = queue[idx + 1]
+            playTrack(nextItem, queue: queue, preserveQueueMode: true)
+            replenishQueueIfNeeded(for: nextItem)
+        } else {
+            // Reached end of playlist / album / radio queue
+            if isAutoplayEnabled {
+                checkAndFetchSimilarTracks(for: current) { updatedQueue in
+                    let newIdx = updatedQueue.firstIndex(where: { $0.id == current.id }) ?? -1
+                    if newIdx >= 0 && newIdx < updatedQueue.count - 1 {
+                        self.playTrack(updatedQueue[newIdx + 1], queue: updatedQueue, preserveQueueMode: true)
+                    } else if let fallback = updatedQueue.first(where: { $0.id != current.id }) ?? updatedQueue.first {
+                        self.playTrack(fallback, queue: updatedQueue, preserveQueueMode: true)
+                    }
+                }
+            } else {
+                pause()
+            }
         }
-        let nextIdx = (idx >= 0 && idx < queue.count - 1) ? idx + 1 : 0
-        playTrack(queue[nextIdx], queue: queue)
     }
 
     func prevTrack() {
@@ -576,7 +853,7 @@ class MediaPlaybackService: ObservableObject {
             if !offlineList.isEmpty {
                 let idx = offlineList.firstIndex(where: { $0.id == current.id }) ?? 0
                 let prevIdx = idx > 0 ? idx - 1 : offlineList.count - 1
-                playTrack(offlineList[prevIdx], queue: offlineList)
+                playTrack(offlineList[prevIdx], queue: offlineList, preserveQueueMode: true)
             } else {
                 seekTo(seconds: 0)
             }
@@ -591,7 +868,7 @@ class MediaPlaybackService: ObservableObject {
         guard !queue.isEmpty else { return }
         let idx = queue.firstIndex(where: { $0.id == current.id }) ?? 0
         let prevIdx = idx > 0 ? idx - 1 : queue.count - 1
-        playTrack(queue[prevIdx], queue: queue)
+        playTrack(queue[prevIdx], queue: queue, preserveQueueMode: true)
     }
 
     func stop() {

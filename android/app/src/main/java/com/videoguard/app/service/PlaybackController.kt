@@ -81,6 +81,9 @@ object PlaybackController {
     // Continuous & Unlimited Playback queue trackers
     private val recentPlayedTrackIds = java.util.concurrent.ConcurrentLinkedDeque<String>()
     private var isReplenishingQueue = false
+    private val _isReplenishingQueueState = MutableStateFlow(false)
+    val isReplenishingQueueState: StateFlow<Boolean> = _isReplenishingQueueState.asStateFlow()
+    private var isPersonalizedRadioMode = false
 
     // Offline native playback support
     private var offlineTickerJob: kotlinx.coroutines.Job? = null
@@ -518,7 +521,7 @@ object PlaybackController {
         }
     }
 
-    fun playTrack(track: VideoItem, queue: List<VideoItem> = emptyList()) {
+    fun playTrack(track: VideoItem, queue: List<VideoItem> = emptyList(), preserveQueueMode: Boolean = false) {
         val ctx = appContext
         if (ctx != null && !com.videoguard.app.data.AuthManager.verifySessionToken(ctx)) {
             com.videoguard.app.data.AuthManager.logout(ctx)
@@ -550,7 +553,7 @@ object PlaybackController {
                     matchedYouTubeId = cachedId
                 )
                 val updatedQueue = if (queue.isNotEmpty()) queue.map { if (it.id == track.id) targetTrack else it } else emptyList()
-                playTrack(targetTrack, updatedQueue)
+                playTrack(targetTrack, updatedQueue, preserveQueueMode)
                 return
             }
 
@@ -599,7 +602,7 @@ object PlaybackController {
                     } catch (e: Exception) {}
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         val updatedQueue = if (queue.isNotEmpty()) queue.map { if (it.id == track.id) targetTrack else it } else emptyList()
-                        playTrack(targetTrack, updatedQueue)
+                        playTrack(targetTrack, updatedQueue, preserveQueueMode)
                     }
                 }
             }
@@ -633,6 +636,11 @@ object PlaybackController {
             }
 
             if (queue.isNotEmpty()) {
+                if (!preserveQueueMode) {
+                    // Single-track queues represent standalone song plays (generate personalized taste radio);
+                    // multi-track queues represent explicit Playlists, Albums, or Mixtapes.
+                    isPersonalizedRadioMode = queue.size <= 1
+                }
                 if (_isShuffleEnabled.value && queue.size > 1) {
                     unShuffledQueue = queue
                     val trackIdx = queue.indexOfFirst { it === track || it.id == track.id }.coerceAtLeast(0)
@@ -643,6 +651,9 @@ object PlaybackController {
                     _playbackQueue.value = queue
                 }
             } else if (_playbackQueue.value.none { it.id == track.id }) {
+                if (!preserveQueueMode) {
+                    isPersonalizedRadioMode = true
+                }
                 _playbackQueue.value = listOf(track)
             }
 
@@ -1097,19 +1108,24 @@ object PlaybackController {
     }
 
     /**
-     * Continuous AutoPlay That Never Runs Dry (ByTune Style)
-     * When queue runs low (<= 4 remaining), songs that fit keep coming,
-     * lined up a step ahead using YouTube Music's RDAMVM automix song radio with zero gap.
+     * Continuous Personalized AutoPlay That Matches User Taste + Current Song Vibe.
+     * - When playing a Playlist, Album, or Mixtape (`!isPersonalizedRadioMode`), strictly preserve queue order
+     *   and ONLY replenish after the final track completes.
+     * - When playing a standalone Song (`isPersonalizedRadioMode`), immediately build and continuously replenish
+     *   a personalized Up Next queue tailored to what type of music the user listens to + the current song's vibe.
      */
     fun replenishQueueIfNeeded(currentTrack: VideoItem) {
         if (!_isAutoplayEnabled.value) return
         if (isReplenishingQueue) return
         val currentQueue = _playbackQueue.value
         val idx = currentQueue.indexOfFirst { it.id == currentTrack.id }
-        // Playlist Queue Integrity Rule:
-        // When user is playing a playlist, ONLY replenish when current track is at the very end of the playlist!
-        // Never inject random radio/mix songs into the middle of the active playlist queue.
-        if (idx >= 0 && idx == currentQueue.lastIndex) {
+        val shouldReplenish = if (isPersonalizedRadioMode) {
+            idx >= 0 && idx >= (currentQueue.lastIndex - 2).coerceAtLeast(0)
+        } else {
+            // Playlist / Album / Mixtape Integrity Rule: only replenish at the very end
+            idx >= 0 && idx == currentQueue.lastIndex
+        }
+        if (shouldReplenish) {
             triggerQueueReplenishment(currentTrack)
         }
     }
@@ -1120,61 +1136,108 @@ object PlaybackController {
     ) {
         if (isReplenishingQueue) return
         isReplenishingQueue = true
+        _isReplenishingQueueState.value = true
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
             try {
                 val currentQueue = _playbackQueue.value.toMutableList()
                 val existingIds = currentQueue.map { it.id }.toMutableSet()
-                existingIds.addAll(recentPlayedTrackIds)
                 existingIds.addAll(sessionBlockedIds)
 
-                // Pick best seed: the last song in queue if available, otherwise current song
+                // Pick best seed: last track in queue if extending, or playing track
                 val effectiveSeed = currentQueue.lastOrNull() ?: seedTrack
                 val rawCandidates = mutableListOf<VideoItem>()
+                val radioRankMap = mutableMapOf<String, Int>()
+
+                val profile = com.videoguard.app.recommendation.UserTasteProfile.get()
+                val userHistory = com.videoguard.app.data.UserDataRepository.history.value
+                val userPlaylists = com.videoguard.app.data.UserDataRepository.playlists.value
+                val likedTracks = userPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
+                val spotifyTaste = com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
+                val topUserArtists = profile.getTopArtists(limit = 3).map { it.artistName }.filter { it.isNotBlank() && !profile.isArtistHidden(it) }
+                val topUserGenres = profile.getTopGenres(limit = 2).map { it.genre }.filter { it.isNotBlank() }
 
                 if (!isOfflineModeActive) {
-                    // Tier 1 (ByTune): YouTube Music Native RDAMVM endless radio
-                    try {
-                        val radio = com.videoguard.app.data.YouTubeSearchEngine.getSongRadio(effectiveSeed.id)
+                    kotlinx.coroutines.coroutineScope {
+                        // 1. Current Song Vibe: Official YouTube Music RDAMVM Radio
+                        val radioJob = async {
+                            try {
+                                com.videoguard.app.data.YouTubeSearchEngine.getSongRadio(effectiveSeed.id)
+                            } catch (e: Exception) { emptyList() }
+                        }
+
+                        // 2. Personalized Taste Discovery for the user's preferred artists / genres
+                        val tasteSearchJob = async {
+                            val tasteList = mutableListOf<VideoItem>()
+                            val seedArtistClean = profile.extractArtist(effectiveSeed)
+                            val preferredArtist = topUserArtists.firstOrNull { !it.equals(seedArtistClean, ignoreCase = true) }
+                                ?: topUserArtists.firstOrNull()
+                            if (!preferredArtist.isNullOrBlank()) {
+                                try {
+                                    tasteList.addAll(
+                                        com.videoguard.app.data.YouTubeSearchEngine.searchVideos(
+                                            "$preferredArtist songs",
+                                            isMusicOnly = true
+                                        ).take(12)
+                                    )
+                                } catch (e: Exception) {}
+                            }
+                            val topGenre = topUserGenres.firstOrNull()
+                            if (!topGenre.isNullOrBlank() && tasteList.size < 10) {
+                                try {
+                                    tasteList.addAll(
+                                        com.videoguard.app.data.YouTubeSearchEngine.searchVideos(
+                                            "$topGenre top songs",
+                                            isMusicOnly = true
+                                        ).take(10)
+                                    )
+                                } catch (e: Exception) {}
+                            }
+                            tasteList
+                        }
+
+                        val radio = radioJob.await()
+                        radio.forEachIndexed { idx, item ->
+                            if (!radioRankMap.containsKey(item.id)) radioRankMap[item.id] = idx
+                        }
                         rawCandidates.addAll(radio)
-                    } catch (e: Exception) {}
 
-                    // Tier 2: YouTube Related Videos (music-only)
-                    if (rawCandidates.size < 8) {
-                        try {
-                            val related = com.videoguard.app.data.YouTubeSearchEngine.getRelatedVideos(effectiveSeed, isMusicOnly = true)
-                            rawCandidates.addAll(related)
-                        } catch (e: Exception) {}
-                    }
-
-                    // Tier 3: Personalized Feed
-                    if (rawCandidates.size < 6) {
+                        // Also blend personalized home recommendations + Spotify taste + liked songs
                         try {
                             val feed = com.videoguard.app.recommendation.RecommendationEngine.feedState.value
-                            val feedTracks = (feed.recommendedForYou + feed.madeForYou + feed.discoverWeekly)
-                            rawCandidates.addAll(feedTracks)
-                        } catch (e: Exception) {}
-                    }
-
-                    // Tier 4: Artist Radio Search
-                    val artist = effectiveSeed.artist.ifBlank { effectiveSeed.channelName }
-                    if (rawCandidates.size < 6 && artist.isNotBlank() && artist != "YouTube Channel") {
-                        try {
-                            val artistSongs = com.videoguard.app.data.YouTubeSearchEngine.searchVideos(
-                                "$artist songs",
-                                isMusicOnly = true
+                            val syncFeed = com.videoguard.app.data.YouTubeSyncEngine.musicFeed.value
+                            val personalizedPool = (
+                                feed.recommendedForYou +
+                                feed.madeForYou +
+                                feed.discoverWeekly +
+                                feed.trendingInFavouriteGenres +
+                                feed.hiddenGems +
+                                (feed.becauseYouListenedTo?.second ?: emptyList()) +
+                                feed.dailyMixes.flatMap { it.tracks } +
+                                spotifyTaste +
+                                syncFeed.quickPicks +
+                                syncFeed.listenAgain
                             )
-                            rawCandidates.addAll(artistSongs)
+                            rawCandidates.addAll(personalizedPool)
                         } catch (e: Exception) {}
+
+                        rawCandidates.addAll(tasteSearchJob.await())
+
+                        if (rawCandidates.size < 10) {
+                            try {
+                                rawCandidates.addAll(
+                                    com.videoguard.app.data.YouTubeSearchEngine.getRelatedVideos(effectiveSeed, isMusicOnly = true)
+                                )
+                            } catch (e: Exception) {}
+                        }
                     }
 
-                    // Tier 5: Curated Music Pool
-                    if (rawCandidates.size < 4) {
-                        val musicTracks = VideoRepository.getMusicTracks()
-                        rawCandidates.addAll(musicTracks)
+                    // Fallback curated music pool if online pool was sparse
+                    if (rawCandidates.size < 6) {
+                        rawCandidates.addAll(VideoRepository.getMusicTracks())
                     }
                 }
 
-                // Tier 6: Local Offline Tracks Fallback (or if network failed)
+                // Offline Tracks Fallback (or if network failed)
                 if (rawCandidates.isEmpty() || isOfflineModeActive) {
                     val offline = com.videoguard.app.data.UserDataRepository.offlineTracks.value
                     val unplayedOffline = offline.filter { it.id !in existingIds && it.id != effectiveSeed.id }
@@ -1187,34 +1250,79 @@ object PlaybackController {
                     }
                 }
 
-                // Tier 7: Failsafe fallback across sample catalogue (online only)
+                // Failsafe fallback across sample catalogue (online only)
                 if (rawCandidates.isEmpty() && !isOfflineModeActive) {
-                    val samplePool = VideoRepository.sampleVideos.filter { it.id != effectiveSeed.id }
-                    rawCandidates.addAll(samplePool)
+                    rawCandidates.addAll(VideoRepository.sampleVideos.filter { it.id != effectiveSeed.id })
                 }
 
-                // ByTune Smart Filtering:
-                // 1. Exclude blocked IDs and blocked song keys
-                // 2. Diversity cap: max 2 songs per artist (3 for seed artist)
-                // Deduplicate by title to ensure different, fresh songs are queued instead of variations/remixes of the same song!
+                // Build User Taste Centroid from liked songs + recent listening history
+                val weightedUserTracks = mutableListOf<Pair<VideoItem, Double>>()
+                likedTracks.take(25).forEach { weightedUserTracks.add(it to 3.0) }
+                userHistory.take(20).forEachIndexed { idx, trk ->
+                    val w = (2.0 * (1.0 - idx * 0.04)).coerceAtLeast(0.5)
+                    weightedUserTracks.add(trk to w)
+                }
+                val hasTasteHistory = weightedUserTracks.isNotEmpty() || profile.artistAffinities.isNotEmpty()
+                val userCentroid = if (hasTasteHistory) {
+                    com.videoguard.app.recommendation.SongSimilarityEngine.computeProfileCentroid(weightedUserTracks)
+                } else DoubleArray(0)
+
                 val existingTitles = currentQueue.map { cleanSongTitle(it.title) }.filter { it.length >= 3 }.toMutableSet()
                 val seedTitleClean = cleanSongTitle(effectiveSeed.title)
-                if (seedTitleClean.length >= 3) {
-                    existingTitles.add(seedTitleClean)
+                if (seedTitleClean.length >= 3) existingTitles.add(seedTitleClean)
+
+                val recentlyPlayedSet = recentPlayedTrackIds.toSet()
+                val nowMs = System.currentTimeMillis()
+                val fourHoursMs = 4L * 60 * 60 * 1000L
+
+                val dedupCandidates = rawCandidates.distinctBy { it.id }.filter { cand ->
+                    if (cand.id in existingIds || cand.id == effectiveSeed.id) return@filter false
+                    val artist = profile.extractArtist(cand)
+                    if (profile.isTrackHidden(cand.id) || profile.isArtistHidden(artist)) return@filter false
+                    val key = normalizeSongKey(cand.title, cand.artist)
+                    if (key.isNotBlank() && key in sessionBlockedKeys) return@filter false
+                    val tLower = cand.title.lowercase()
+                    if (tLower.contains("reaction") || tLower.contains("interview") || tLower.contains("podcast")) return@filter false
+                    true
                 }
+
+                // Score candidates combining: (1) User Taste Profile + History Centroid, (2) Current Song Vibe + RDAMVM Radio
+                val scoredCandidates = dedupCandidates.map { cand ->
+                    val candArtist = profile.extractArtist(cand)
+                    val candGenre = profile.extractGenre(cand)
+
+                    val seedSim = com.videoguard.app.recommendation.SongSimilarityEngine.computeSimilarity(effectiveSeed, cand)
+                    val radioIdx = radioRankMap[cand.id]
+                    val radioScore = if (radioIdx != null) (1.0 - (radioIdx * 0.03).coerceAtMost(0.65)) else 0.0
+                    val vibeScore = (seedSim * 0.65) + (radioScore * 0.35)
+
+                    val finalScore = if (hasTasteHistory) {
+                        val artistScore = (profile.getArtistAffinity(candArtist) / 20.0).coerceIn(0.0, 1.0)
+                        val genreScore = (profile.getGenreAffinity(candGenre) / 15.0).coerceIn(0.0, 1.0)
+                        val moodScore = ((profile.moodAffinities[cand.mood] ?: 0.0) / 8.0).coerceIn(0.0, 1.0)
+                        val candVec = com.videoguard.app.recommendation.SongSimilarityEngine.extractFeatureVector(cand)
+                        val centroidSim = com.videoguard.app.recommendation.SongSimilarityEngine.cosineSimilarity(candVec, userCentroid)
+                        val tasteScore = (artistScore * 0.35) + (genreScore * 0.25) + (moodScore * 0.10) + (centroidSim * 0.30)
+
+                        (tasteScore * 0.52) + (vibeScore * 0.48)
+                    } else {
+                        vibeScore
+                    }
+
+                    val lastPlayed = profile.trackAffinities[cand.id]?.lastPlayedMs ?: 0L
+                    val isRecent = (cand.id in recentlyPlayedSet) || (lastPlayed > 0L && (nowMs - lastPlayed) < fourHoursMs)
+                    val musicBoost = if (cand.isMusicTrack) 1.0 else 0.65
+                    val penalty = if (isRecent) 0.25 else 1.0
+
+                    cand to (finalScore * musicBoost * penalty)
+                }.sortedByDescending { it.second }.map { it.first }
 
                 val seedArtist = (effectiveSeed.artist.ifBlank { effectiveSeed.channelName }).lowercase(java.util.Locale.ROOT).trim()
                 val artistCounts = mutableMapOf<String, Int>()
                 val accepted = mutableListOf<VideoItem>()
 
-                val pool = if (_isShuffleEnabled.value) rawCandidates.shuffled() else rawCandidates
-                for (cand in pool) {
-                    if (cand.id in existingIds) continue
-                    val key = normalizeSongKey(cand.title, cand.artist)
-                    if (key.isNotBlank() && key in sessionBlockedKeys) continue
-
-                    // Diversity & Deduplication Check:
-                    // Never play alternate covers/remixes/uploads of the exact same song that is already queued or played!
+                val orderedPool = if (_isShuffleEnabled.value) scoredCandidates.take(24).shuffled() else scoredCandidates
+                for (cand in orderedPool) {
                     val candTitleClean = cleanSongTitle(cand.title)
                     if (candTitleClean.length >= 3) {
                         val isSameSong = existingTitles.any { existing ->
@@ -1226,21 +1334,24 @@ object PlaybackController {
                     }
 
                     val candArtist = (cand.artist.ifBlank { cand.channelName }).lowercase(java.util.Locale.ROOT).trim()
-                    val maxCap = if (candArtist.isNotBlank() && (candArtist.contains(seedArtist) || seedArtist.contains(candArtist))) 3 else 2
+                    val isFavOrSeed = (seedArtist.isNotBlank() && (candArtist.contains(seedArtist) || seedArtist.contains(candArtist))) ||
+                        topUserArtists.any { candArtist.contains(it.lowercase()) }
+                    val maxCap = if (isFavOrSeed) 3 else 2
                     val currentCount = artistCounts.getOrDefault(candArtist, 0)
                     if (currentCount < maxCap) {
                         artistCounts[candArtist] = currentCount + 1
                         accepted.add(cand)
                         existingIds.add(cand.id)
-                        if (candTitleClean.length >= 3) {
-                            existingTitles.add(candTitleClean)
-                        }
-                        if (accepted.size >= 8) break
+                        if (candTitleClean.length >= 3) existingTitles.add(candTitleClean)
+                        if (accepted.size >= 12) break
                     }
                 }
 
-                if (accepted.isNotEmpty()) {
-                    currentQueue.addAll(accepted)
+                // Spread consecutive same-artist tracks for smoother listening flow
+                val diversified = com.videoguard.app.recommendation.SongDeduplicationEngine.ensureNoConsecutiveDuplicates(accepted)
+
+                if (diversified.isNotEmpty()) {
+                    currentQueue.addAll(diversified)
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         _playbackQueue.value = currentQueue
                         onComplete?.invoke(currentQueue)
@@ -1254,6 +1365,7 @@ object PlaybackController {
                 e.printStackTrace()
             } finally {
                 isReplenishingQueue = false
+                _isReplenishingQueueState.value = false
             }
         }
     }

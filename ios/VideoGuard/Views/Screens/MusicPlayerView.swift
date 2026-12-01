@@ -30,6 +30,7 @@ struct MusicPlayerView: View {
         case settings
         case addToPlaylist
         case jam
+        case fixLyrics
 
         var id: String { rawValue }
     }
@@ -41,6 +42,9 @@ struct MusicPlayerView: View {
     @State private var isLoadingRelated = false
     @State private var lyricsResult: LyricsResult? = nil
     @State private var isLoadingLyrics = false
+    @State private var customLyricsQuery = ""
+    @State private var isSearchingCustomLyrics = false
+    @State private var customLyricsResults: [LyricsSearchResultItem] = []
     @State private var wavePhase = false
     @State private var dragOffset: CGFloat = 0
 
@@ -48,15 +52,13 @@ struct MusicPlayerView: View {
         let queue = playbackService.playbackQueue
         if queue.count > 1 {
             if let idx = queue.firstIndex(where: { $0.id == track.id }) {
-                let upcoming = Array(queue.dropFirst(idx + 1))
-                let previous = Array(queue.prefix(idx))
-                return upcoming + previous
+                return Array(queue.dropFirst(idx + 1))
             }
             return queue.filter { $0.id != track.id }
         } else if !dynamicRelated.isEmpty {
             return dynamicRelated
         } else {
-            return VideoRepository.getMusicTracks().filter { $0.id != track.id }
+            return []
         }
     }
 
@@ -242,12 +244,32 @@ struct MusicPlayerView: View {
         .task(id: track.id) {
             isLoadingLyrics = true
             lyricsResult = await LyricsEngine.shared.getLyrics(
-                trackTitle: track.title,
-                artistName: track.artist.isEmpty ? track.channelName : track.artist,
+                trackTitle: track.originalTitle.isEmpty ? track.title : track.originalTitle,
+                artistName: track.originalArtist.isEmpty ? (track.artist.isEmpty ? track.channelName : track.artist) : track.originalArtist,
                 durationSeconds: Int(playbackService.durationSeconds),
-                videoId: track.id
+                videoId: track.id,
+                description: track.description,
+                channelName: track.channelName,
+                album: track.album
             )
             isLoadingLyrics = false
+        }
+        .onChange(of: playbackService.durationSeconds) { newDur in
+            if newDur > 15 && !isLoadingLyrics && lyricsResult == nil {
+                Task {
+                    isLoadingLyrics = true
+                    lyricsResult = await LyricsEngine.shared.getLyrics(
+                        trackTitle: track.originalTitle.isEmpty ? track.title : track.originalTitle,
+                        artistName: track.originalArtist.isEmpty ? (track.artist.isEmpty ? track.channelName : track.artist) : track.originalArtist,
+                        durationSeconds: Int(newDur),
+                        videoId: track.id,
+                        description: track.description,
+                        channelName: track.channelName,
+                        album: track.album
+                    )
+                    isLoadingLyrics = false
+                }
+            }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -264,6 +286,21 @@ struct MusicPlayerView: View {
                 }
             case .jam:
                 ListenTogetherSheet()
+            case .fixLyrics:
+                FixLyricsSearchSheet(
+                    track: track,
+                    query: $customLyricsQuery,
+                    isSearching: $isSearchingCustomLyrics,
+                    results: $customLyricsResults,
+                    onSelect: { item in
+                        let parsed = LyricsEngine.shared.parseCustomLrc(synced: item.syncedLyrics, plain: item.plainLyrics)
+                        lyricsResult = parsed
+                        LyricsEngine.shared.saveLyricsToDisk(videoId: track.id, result: parsed, isUserSelected: true)
+                        activeSheet = nil
+                    },
+                    onDismiss: { activeSheet = nil }
+                )
+                .presentationDetents([.medium, .large])
             }
         }
         .overlay(alignment: .top) {
@@ -605,9 +642,34 @@ struct MusicPlayerView: View {
                     switch activeTab {
                     case .upNext:
                         LazyVStack(spacing: 8) {
-                            if isLoadingRelated && queueTracks.isEmpty {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Autoplay")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(.white)
+                                    Text("Tailored to your taste")
+                                        .font(.system(size: 11))
+                                        .foregroundColor(Color(hex: 0xAAAAAA))
+                                }
+                                Spacer()
+                                Toggle("", isOn: Binding(
+                                    get: { playbackService.isAutoplayEnabled },
+                                    set: { _ in playbackService.toggleAutoplay() }
+                                ))
+                                .labelsHidden()
+                                .tint(AppTheme.ytMusicRedAccent)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 4)
+
+                            if (isLoadingRelated || playbackService.isLoadingUpNext) && queueTracks.isEmpty {
                                 ProgressView()
                                     .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .padding(24)
+                            } else if queueTracks.isEmpty {
+                                Text("No upcoming tracks")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(Color(hex: 0xAAAAAA))
                                     .padding(24)
                             } else {
                                 ForEach(queueTracks) { item in
@@ -645,31 +707,67 @@ struct MusicPlayerView: View {
                         .padding(.vertical, 6)
 
                     case .lyrics:
-                        if isLoadingLyrics {
+                        VStack(spacing: 8) {
                             HStack {
                                 Spacer()
-                                ProgressView()
-                                    .tint(AppTheme.ytMusicRedAccent)
-                                Spacer()
-                            }
-                            .padding(.top, 40)
-                        } else if let lyrics = lyricsResult, !lyrics.lines.isEmpty {
-                            SyncedLyricsView(
-                                lyrics: lyrics,
-                                currentTimeSeconds: playbackService.currentTimeSeconds,
-                                isUserScrubbing: isUserScrubbing,
-                                scrubPosition: scrubPosition,
-                                onSeek: { targetSec in
-                                    playbackService.seekTo(seconds: targetSec)
+                                Button(action: {
+                                    let cleanT = SongMetadataExtractor.extract(
+                                        title: track.title,
+                                        rawArtist: track.artist,
+                                        channelName: track.channelName
+                                    )
+                                    customLyricsQuery = [cleanT.songTitle, cleanT.primaryArtist]
+                                        .filter { !$0.isEmpty }
+                                        .joined(separator: " ")
+                                    activeSheet = .fixLyrics
+                                    Task {
+                                        isSearchingCustomLyrics = true
+                                        customLyricsResults = await LyricsEngine.shared.searchAlternativeLyrics(query: customLyricsQuery)
+                                        isSearchingCustomLyrics = false
+                                    }
+                                }) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "magnifyingglass")
+                                            .font(.system(size: 11, weight: .bold))
+                                        Text("Fix Lyrics")
+                                            .font(.system(size: 11, weight: .bold))
+                                    }
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.white.opacity(0.12))
+                                    .clipShape(Capsule())
                                 }
-                            )
-                        } else {
-                            Text(track.lyrics.isEmpty ? "Lyrics are not currently available for this track." : track.lyrics)
-                                .font(.system(size: 15))
-                                .foregroundColor(Color(hex: 0xEEEEEE))
-                                .lineSpacing(6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(16)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 6)
+
+                            if isLoadingLyrics {
+                                HStack {
+                                    Spacer()
+                                    ProgressView()
+                                        .tint(AppTheme.ytMusicRedAccent)
+                                    Spacer()
+                                }
+                                .padding(.top, 32)
+                            } else if let lyrics = lyricsResult, !lyrics.lines.isEmpty {
+                                SyncedLyricsView(
+                                    lyrics: lyrics,
+                                    currentTimeSeconds: playbackService.currentTimeSeconds,
+                                    isUserScrubbing: isUserScrubbing,
+                                    scrubPosition: scrubPosition,
+                                    onSeek: { targetSec in
+                                        playbackService.seekTo(seconds: targetSec)
+                                    }
+                                )
+                            } else {
+                                Text(track.lyrics.isEmpty ? "Lyrics are not currently available for this track. Tap 'Fix Lyrics' above to search manually." : track.lyrics)
+                                    .font(.system(size: 15))
+                                    .foregroundColor(Color(hex: 0xEEEEEE))
+                                    .lineSpacing(6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(16)
+                            }
                         }
 
                     case .related:
@@ -831,6 +929,109 @@ private struct LyricsLineRow: View {
             if isSynced {
                 onTap()
             }
+        }
+    }
+}
+
+private struct FixLyricsSearchSheet: View {
+    let track: VideoItem
+    @Binding var query: String
+    @Binding var isSearching: Bool
+    @Binding var results: [LyricsSearchResultItem]
+    let onSelect: (LyricsSearchResultItem) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    TextField("Search song or artist name...", text: $query)
+                        .textFieldStyle(.plain)
+                        .padding(10)
+                        .background(Color.white.opacity(0.08))
+                        .cornerRadius(10)
+                        .foregroundColor(.white)
+                        .submitLabel(.search)
+                        .onSubmit { triggerSearch() }
+
+                    Button(action: triggerSearch) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.black)
+                            .padding(10)
+                            .background(Color.white)
+                            .cornerRadius(10)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+                if isSearching {
+                    Spacer()
+                    ProgressView()
+                        .tint(AppTheme.ytMusicRedAccent)
+                    Spacer()
+                } else if results.isEmpty {
+                    Spacer()
+                    Text("Search LRCLIB for alternative synced or plain lyrics")
+                        .font(.system(size: 13))
+                        .foregroundColor(Color(hex: 0xAAAAAA))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Spacer()
+                } else {
+                    List(results) { item in
+                        Button(action: { onSelect(item) }) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.trackName)
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                    let mins = item.durationSeconds / 60
+                                    let secs = item.durationSeconds % 60
+                                    Text("\(item.artistName) • \(String(format: "%d:%02d", mins, secs))")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(Color(hex: 0xAAAAAA))
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                if item.isSynced {
+                                    Text("SYNCED")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundColor(Color(hex: 0x3EA6FF))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 3)
+                                        .background(Color(hex: 0x1E3A5F))
+                                        .cornerRadius(4)
+                                }
+                            }
+                        }
+                        .listRowBackground(Color(hex: 0x161722))
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(Color(hex: 0x11121A).ignoresSafeArea())
+            .navigationTitle("Fix Lyrics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: onDismiss)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func triggerSearch() {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        Task {
+            isSearching = true
+            results = await LyricsEngine.shared.searchAlternativeLyrics(query: trimmed)
+            isSearching = false
         }
     }
 }

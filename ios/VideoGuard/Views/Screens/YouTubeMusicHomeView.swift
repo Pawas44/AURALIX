@@ -139,7 +139,7 @@ struct YouTubeMusicHomeView: View {
 
                         LazyVStack(spacing: 10) {
                             ForEach(madeForYouList.prefix(8)) { track in
-                                Button(action: { onTrackSelected(track, madeForYouList) }) {
+                                Button(action: { onTrackSelected(track, [track]) }) {
                                     HStack(spacing: 12) {
                                         AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
                                             image.resizable().aspectRatio(contentMode: .fill)
@@ -319,7 +319,7 @@ struct YouTubeMusicHomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(because.tracks) { track in
-                                        Button(action: { onTrackSelected(track, because.tracks) }) {
+                                        Button(action: { onTrackSelected(track, [track]) }) {
                                             VStack(alignment: .leading, spacing: 6) {
                                                 AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
                                                     image.resizable().aspectRatio(contentMode: .fill)
@@ -360,7 +360,7 @@ struct YouTubeMusicHomeView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(listenAgain) { track in
-                                    Button(action: { onTrackSelected(track, allMusicTracks) }) {
+                                    Button(action: { onTrackSelected(track, [track]) }) {
                                         VStack(alignment: .leading, spacing: 6) {
                                             AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
                                                 image.resizable().aspectRatio(contentMode: .fill)
@@ -407,7 +407,7 @@ struct YouTubeMusicHomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(smartFeed.hiddenGems) { track in
-                                        Button(action: { onTrackSelected(track, smartFeed.hiddenGems) }) {
+                                        Button(action: { onTrackSelected(track, [track]) }) {
                                             VStack(alignment: .leading, spacing: 6) {
                                                 AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
                                                     image.resizable().aspectRatio(contentMode: .fill)
@@ -447,7 +447,7 @@ struct YouTubeMusicHomeView: View {
 
                         LazyVStack(spacing: 10) {
                             ForEach(Array(syncEngine.musicFeed.trendingCharts.prefix(8).enumerated()), id: \.element.id) { idx, track in
-                                Button(action: { onTrackSelected(track, allMusicTracks) }) {
+                                Button(action: { onTrackSelected(track, [track]) }) {
                                     HStack(spacing: 12) {
                                         Text("\(idx + 1)")
                                             .font(.system(size: 15, weight: .bold))

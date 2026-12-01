@@ -1023,7 +1023,7 @@ fun MusicLibraryScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(110.dp)
-                                        .clickable { onTrackSelected(track, history) }
+                                        .clickable { onTrackSelected(track, listOf(track)) }
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1085,7 +1085,7 @@ fun MusicLibraryScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(120.dp)
-                                        .clickable { onTrackSelected(track, history) }
+                                        .clickable { onTrackSelected(track, listOf(track)) }
                                 ) {
                                     Box(
                                         modifier = Modifier

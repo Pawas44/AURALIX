@@ -461,7 +461,7 @@ fun SearchScreen(
                                                 )
                                                 onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
                                             } else {
-                                                onVideoSelected(topTrack, searchResults)
+                                                onVideoSelected(topTrack, listOf(topTrack))
                                             }
                                         }
                                         .padding(12.dp),
@@ -495,7 +495,7 @@ fun SearchScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { onVideoSelected(topTrack, searchResults) },
+                                        onClick = { onVideoSelected(topTrack, listOf(topTrack)) },
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
@@ -548,7 +548,7 @@ fun SearchScreen(
                                             )
                                             onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
                                         } else {
-                                            onVideoSelected(track, searchResults)
+                                            onVideoSelected(track, listOf(track))
                                         }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 6.dp),

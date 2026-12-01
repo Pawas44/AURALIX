@@ -40,13 +40,14 @@ struct SongTitleNormalizer {
     }
 
     static func cleanPunctuation(_ text: String) -> String {
+        let dollarNormalized = text.replacingOccurrences(of: "$", with: "s").replacingOccurrences(of: "&", with: " and ")
         let pattern = "[^a-zA-Z0-9\\s\\u0900-\\u097F\\u0A00-\\u0A7F\\u0600-\\u06FF]"
         if let regex = try? NSRegularExpression(pattern: pattern) {
-            let range = NSRange(text.startIndex..., in: text)
-            let cleaned = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: " ")
+            let range = NSRange(dollarNormalized.startIndex..., in: dollarNormalized)
+            let cleaned = regex.stringByReplacingMatches(in: dollarNormalized, options: [], range: range, withTemplate: " ")
             return cleaned.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return text
+        return dollarNormalized
     }
 
     static func normalizeRomanizedPhonetics(_ text: String) -> String {
@@ -82,17 +83,65 @@ struct SongTitleNormalizer {
         return clean.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func calculateSimilarity(_ a: String, _ b: String) -> Double {
-        let sA = cleanPunctuation(removeEmojis(a)).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let sB = cleanPunctuation(removeEmojis(b)).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if sA == sB { return 1.0 }
-        if sA.isEmpty || sB.isEmpty { return 0.0 }
-        if sA.contains(sB) || sB.contains(sA) { return 0.85 }
+    static func normalizeForMatching(_ text: String) -> String {
+        let withoutEmoji = removeEmojis(text)
+        let withoutFluff = removeVideoFluff(withoutEmoji)
+        return cleanPunctuation(withoutFluff).lowercased()
+    }
 
-        let tokensA = Set(sA.split(separator: " ").map(String.init))
-        let tokensB = Set(sB.split(separator: " ").map(String.init))
-        let intersection = tokensA.intersection(tokensB).count
-        let union = tokensA.union(tokensB).count
-        return union > 0 ? Double(intersection) / Double(union) : 0.0
+    static func levenshteinDistance(_ s1: String, _ s2: String) -> Int {
+        let a = Array(s1)
+        let b = Array(s2)
+        let len1 = a.count
+        let len2 = b.count
+        if len1 == 0 { return len2 }
+        if len2 == 0 { return len1 }
+
+        var dp = Array(repeating: Array(repeating: 0, count: len2 + 1), count: len1 + 1)
+        for i in 0...len1 { dp[i][0] = i }
+        for j in 0...len2 { dp[0][j] = j }
+
+        for i in 1...len1 {
+            for j in 1...len2 {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                dp[i][j] = min(dp[i - 1][j] + 1, min(dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost))
+            }
+        }
+        return dp[len1][len2]
+    }
+
+    static func calculateSimilarity(_ a: String, _ b: String) -> Double {
+        let n1 = normalizeForMatching(a)
+        let n2 = normalizeForMatching(b)
+        if n1 == n2 { return 1.0 }
+        if n1.isEmpty || n2.isEmpty { return 0.0 }
+
+        if n1.contains(n2) || n2.contains(n1) {
+            let minLen = Double(min(n1.count, n2.count))
+            let maxLen = Double(max(n1.count, n2.count))
+            let ratio = maxLen > 0 ? minLen / maxLen : 0.0
+            if minLen >= 4.0 && ratio >= 0.72 { return ratio }
+        }
+
+        let tokens1 = Set(n1.split(separator: " ").map(String.init).filter { $0.count > 1 })
+        let tokens2 = Set(n2.split(separator: " ").map(String.init).filter { $0.count > 1 })
+        let intersection = tokens1.intersection(tokens2).count
+        let union = tokens1.union(tokens2).count
+        let jaccard = union > 0 ? Double(intersection) / Double(union) : 0.0
+
+        let maxLen = max(n1.count, n2.count)
+        let levRatio = maxLen > 0 ? (1.0 - Double(levenshteinDistance(n1, n2)) / Double(maxLen)) : 0.0
+
+        let p1 = normalizeRomanizedPhonetics(n1)
+        let p2 = normalizeRomanizedPhonetics(n2)
+        let phoneticRatio: Double
+        if p1 == p2 {
+            phoneticRatio = 1.0
+        } else {
+            let pMax = max(p1.count, p2.count)
+            phoneticRatio = pMax > 0 ? (1.0 - Double(levenshteinDistance(p1, p2)) / Double(pMax)) : 0.0
+        }
+
+        return max(jaccard, max(levRatio, phoneticRatio))
     }
 }

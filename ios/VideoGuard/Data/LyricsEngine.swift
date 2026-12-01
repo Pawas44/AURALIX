@@ -131,21 +131,21 @@ final class LyricsEngine {
                 isSynced: true,
                 isEstimated: false,
                 confidenceScore: 100,
-                source: "Custom (Synced)"
+                source: "LRCLIB (Synced)"
             )
         } else {
-            let estimated = calculateEstimatedSync(plain: rawText, durationSeconds: durationSeconds)
+            let estimated = calculateEstimatedSync(plain: rawText, durationSeconds: 0)
             res = LyricsResult(
                 lines: estimated.lines,
                 plainLyrics: rawText,
-                isSynced: true,
+                isSynced: false,
                 isEstimated: true,
                 confidenceScore: 100,
-                source: "Custom (Paced)"
+                source: "LRCLIB (Plain)"
             )
         }
         setCached(key: videoId, result: res)
-        saveLyricsToDisk(videoId: videoId, result: res)
+        saveLyricsToDisk(videoId: videoId, result: res, isUserSelected: true)
         return res
     }
 
@@ -218,15 +218,24 @@ final class LyricsEngine {
 
     // MARK: - Disk Caching
 
+    private let lyricsCacheVersion = 2
+
     func getLyricsFromDisk(videoId: String) -> LyricsResult? {
         guard !videoId.isEmpty, let dir = cacheDirectory else { return nil }
         let file = dir.appendingPathComponent("\(videoId).json")
         guard let data = try? Data(contentsOf: file),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        let cacheVersion = (json["cacheVersion"] as? Int) ?? 1
+        let isUserSelected = (json["isUserSelected"] as? Bool) ?? false
+        let source = (json["source"] as? String) ?? ""
+        // Auto-heal old unvalidated auto-fetched cache entries while preserving user selections
+        if cacheVersion < lyricsCacheVersion && !isUserSelected && !source.hasPrefix("Custom") {
+            return nil
+        }
         let isSynced = (json["isSynced"] as? Bool) ?? false
         let isEstimated = (json["isEstimated"] as? Bool) ?? false
         let confidenceScore = (json["confidenceScore"] as? Int) ?? 100
-        let source = (json["source"] as? String) ?? (isEstimated ? "Estimated Sync" : "LRCLIB")
+        let resolvedSource = source.isEmpty ? (isEstimated ? "Estimated Sync" : "LRCLIB") : source
         let plainLyrics = (json["plainLyrics"] as? String) ?? ""
         let rawLines = (json["lines"] as? [[String: Any]]) ?? []
         let lines = rawLines.compactMap { d -> LyricLine? in
@@ -242,13 +251,13 @@ final class LyricsEngine {
                 isSynced: isSynced,
                 isEstimated: isEstimated,
                 confidenceScore: confidenceScore,
-                source: source
+                source: resolvedSource
             )
         }
         return nil
     }
 
-    func saveLyricsToDisk(videoId: String, result: LyricsResult) {
+    func saveLyricsToDisk(videoId: String, result: LyricsResult, isUserSelected: Bool = false) {
         guard !videoId.isEmpty, let dir = cacheDirectory else { return }
         let file = dir.appendingPathComponent("\(videoId).json")
         let linesArray = result.lines.map { l -> [String: Any] in
@@ -257,6 +266,8 @@ final class LyricsEngine {
             return d
         }
         let json: [String: Any] = [
+            "cacheVersion": lyricsCacheVersion,
+            "isUserSelected": isUserSelected || result.source.hasPrefix("Custom"),
             "isSynced": result.isSynced,
             "isEstimated": result.isEstimated,
             "confidenceScore": result.confidenceScore,
@@ -269,15 +280,151 @@ final class LyricsEngine {
         }
     }
 
+    // MARK: - Candidate Match Scoring
+
+    private struct ScoredCandidate {
+        let totalConfidenceScore: Int
+        let isAcceptable: Bool
+    }
+
+    private func scoreCandidate(
+        candidateTitle: String,
+        candidateArtist: String,
+        candidateDurationSeconds: Int,
+        hasSynced: Bool,
+        expectedTitle: String,
+        expectedArtist: String,
+        actualDurationSeconds: Int,
+        additionalExpectedArtists: [String] = [],
+        expectedVersion: String = "",
+        isInstrumentalCandidate: Bool = false
+    ) -> ScoredCandidate {
+        let expLower = expectedTitle.lowercased()
+        let expectsInstrumental = expLower.contains("instrumental") || expLower.contains("karaoke")
+        if isInstrumentalCandidate && !expectsInstrumental {
+            return ScoredCandidate(totalConfidenceScore: 0, isAcceptable: false)
+        }
+
+        let titleSim = SongTitleNormalizer.calculateSimilarity(candidateTitle, expectedTitle)
+        let titleScore = min(100, max(0, Int(titleSim * 100.0)))
+        if titleScore < 58 {
+            return ScoredCandidate(totalConfidenceScore: titleScore / 2, isAcceptable: false)
+        }
+
+        var expectedArtistsList: [String] = []
+        var seenArt = Set<String>()
+        for raw in ([expectedArtist] + additionalExpectedArtists) {
+            let parts = SongMetadataExtractor.splitArtists(raw)
+            let items = parts.isEmpty ? [SongMetadataExtractor.cleanArtistString(raw)] : parts
+            for item in items {
+                let c = item.trimmingCharacters(in: .whitespacesAndNewlines)
+                let k = c.lowercased()
+                if !c.isEmpty && !SongMetadataExtractor.isLabelOrChannel(c) && !seenArt.contains(k) {
+                    seenArt.insert(k)
+                    expectedArtistsList.append(c)
+                }
+            }
+        }
+
+        let isExpectedArtistKnown = !expectedArtistsList.isEmpty
+        let artistScore: Int
+        if isExpectedArtistKnown {
+            let splitCand = SongMetadataExtractor.splitArtists(candidateArtist)
+            let candParts = (splitCand.isEmpty ? [SongMetadataExtractor.cleanArtistString(candidateArtist)] : splitCand)
+                .filter { !$0.isEmpty }
+            var bestArt = 0
+            for expArt in expectedArtistsList {
+                let wholeSim = Int(SongTitleNormalizer.calculateSimilarity(candidateArtist, expArt) * 100.0)
+                bestArt = max(bestArt, wholeSim)
+                for candArt in candParts {
+                    let pairSim = Int(SongTitleNormalizer.calculateSimilarity(candArt, expArt) * 100.0)
+                    bestArt = max(bestArt, pairSim)
+                    let cNorm = SongTitleNormalizer.normalizeForMatching(candArt)
+                    let eNorm = SongTitleNormalizer.normalizeForMatching(expArt)
+                    if cNorm.count >= 2 && eNorm.count >= 2 && (cNorm == eNorm || cNorm.contains(eNorm) || eNorm.contains(cNorm)) {
+                        bestArt = max(bestArt, 88)
+                    }
+                }
+                let cTokens = Set(SongTitleNormalizer.normalizeForMatching(candidateArtist).split(separator: " ").map(String.init).filter { $0.count > 2 })
+                let eTokens = Set(SongTitleNormalizer.normalizeForMatching(expArt).split(separator: " ").map(String.init).filter { $0.count > 2 })
+                let overlap = cTokens.intersection(eTokens).count
+                if overlap > 0 && bestArt < 72 {
+                    let ratio = Double(overlap) / Double(max(1, min(cTokens.count, eTokens.count)))
+                    if ratio >= 0.5 {
+                        bestArt = max(bestArt, 78)
+                    }
+                }
+            }
+            artistScore = min(100, max(0, bestArt))
+        } else {
+            artistScore = 58
+        }
+
+        var durationScore = 70
+        var durationDiff = Int.max
+        var hardRejectDuration = false
+        if actualDurationSeconds > 0 && candidateDurationSeconds > 0 {
+            let diff = abs(candidateDurationSeconds - actualDurationSeconds)
+            durationDiff = diff
+            if diff <= 3 { durationScore = 100 }
+            else if diff <= 8 { durationScore = 92 }
+            else if diff <= 15 { durationScore = 78 }
+            else if diff <= 22 { durationScore = 55 }
+            else if diff <= 30 { durationScore = 30 }
+            else {
+                durationScore = 0
+                hardRejectDuration = true
+            }
+        }
+
+        if isExpectedArtistKnown && artistScore < 45 {
+            let exactTitleAndDur = titleScore >= 96 && durationDiff <= 3
+            if !exactTitleAndDur {
+                return ScoredCandidate(totalConfidenceScore: 25, isAcceptable: false)
+            }
+        }
+
+        if hardRejectDuration {
+            return ScoredCandidate(totalConfidenceScore: 30, isAcceptable: false)
+        }
+
+        let altPattern = "(?i)\\b(slowed|reverb|sped\\s*up|speed\\s*up|nightcore|lofi|lo-fi|remix|instrumental|karaoke|8d|cover|live|unplugged|acoustic)\\b"
+        var versionAdjustment = 0
+        let candHasAlt = candidateTitle.range(of: altPattern, options: .regularExpression) != nil
+        let expHasAlt = !expectedVersion.isEmpty || expectedTitle.range(of: altPattern, options: .regularExpression) != nil
+        if !expHasAlt && candHasAlt {
+            versionAdjustment = -28
+        } else if !expectedVersion.isEmpty && candidateTitle.localizedCaseInsensitiveContains(expectedVersion) {
+            versionAdjustment = 6
+        }
+
+        let syncedBonus = hasSynced ? 8 : 0
+        let weighted = (Double(titleScore) * 0.45) + (Double(artistScore) * 0.35) + (Double(durationScore) * 0.20)
+        let totalScore = min(100, max(0, Int(weighted) + syncedBonus + versionAdjustment))
+
+        let minRequiredTitle = isExpectedArtistKnown ? 58 : 82
+        let isAcceptable = totalScore >= 74 && titleScore >= minRequiredTitle
+        return ScoredCandidate(totalConfidenceScore: totalScore, isAcceptable: isAcceptable)
+    }
+
     // MARK: - Main Lyrics Fetching with Fallbacks
 
     func getLyrics(
         trackTitle: String,
         artistName: String,
         durationSeconds: Int = 0,
-        videoId: String = ""
+        videoId: String = "",
+        description: String = "",
+        channelName: String = "",
+        album: String = ""
     ) async -> LyricsResult? {
-        let extracted = SongMetadataExtractor.extract(title: trackTitle, rawArtist: artistName)
+        let extracted = SongMetadataExtractor.extract(
+            title: trackTitle,
+            rawArtist: artistName,
+            description: description,
+            album: album,
+            channelName: channelName
+        )
         let cleanTitle = !extracted.songTitle.isEmpty ? extracted.songTitle : cleanTrackName(trackTitle)
         let cleanArtist = !extracted.primaryArtist.isEmpty ? extracted.primaryArtist : cleanArtistName(artistName)
         let cacheKey = "\(cleanTitle.lowercased())_\(cleanArtist.lowercased())_\(videoId)"
@@ -301,42 +448,106 @@ final class LyricsEngine {
             return res
         }
 
-        var result: LyricsResult? = nil
-
-        // Priority 1: Direct LRCLib GET endpoint
-        result = await tryGetLrc(title: cleanTitle, artist: cleanArtist, duration: 0)
-
-        // Priority 1b: If not synced, try with duration
-        if (result == nil || result?.isSynced == false) && durationSeconds > 0 {
-            let durResult = await tryGetLrc(title: cleanTitle, artist: cleanArtist, duration: durationSeconds)
-            if durResult?.isSynced == true {
-                result = durResult
+        var channelArtists: [String] = []
+        if !channelName.isEmpty && !SongMetadataExtractor.isLabelOrChannel(channelName) {
+            channelArtists = SongMetadataExtractor.splitArtists(channelName)
+        }
+        var allArtists: [String] = []
+        var seenA = Set<String>()
+        for a in ([cleanArtist] + extracted.featuredArtists + channelArtists) {
+            let t = a.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !SongMetadataExtractor.isLabelOrChannel(t) && !seenA.contains(t.lowercased()) {
+                seenA.insert(t.lowercased())
+                allArtists.append(t)
             }
         }
 
-        // Priority 2: LRCLib Search: query = title + artist
-        if result == nil || result?.isSynced == false {
-            let q = "\(cleanTitle) \(cleanArtist)".trimmingCharacters(in: .whitespacesAndNewlines)
+        var bestCandidate: LyricsResult? = nil
+        var bestScore = -1
+
+        func consider(_ cand: LyricsResult?) -> Bool {
+            guard let cand = cand else { return false }
+            if cand.confidenceScore > bestScore || (cand.confidenceScore == bestScore && cand.isSynced && bestCandidate?.isSynced != true) {
+                bestCandidate = cand
+                bestScore = cand.confidenceScore
+            }
+            return cand.isSynced && cand.confidenceScore >= 84
+        }
+
+        // Priority 1: Direct GET & Structured Search for Title + Known Artists
+        for art in allArtists {
+            let direct = await tryGetLrc(
+                title: cleanTitle,
+                artist: art,
+                duration: durationSeconds,
+                additionalExpectedArtists: allArtists,
+                expectedVersion: extracted.version
+            )
+            if consider(direct), let d = direct {
+                return cacheAndReturn(d)
+            }
+
+            let structured = await trySearchLrcStructured(
+                cleanTitle: cleanTitle,
+                artist: art,
+                actualDuration: durationSeconds,
+                additionalExpectedArtists: allArtists,
+                expectedVersion: extracted.version
+            )
+            if consider(structured), let s = structured {
+                return cacheAndReturn(s)
+            }
+        }
+
+        // Priority 2: Free-text LRCLIB Search (Title + Artist)
+        let normTitle = SongTitleNormalizer.normalizeForSearch(cleanTitle)
+        let queryTitle = normTitle.isEmpty ? cleanTitle : normTitle
+        for art in allArtists {
+            let q = "\(queryTitle) \(art)".trimmingCharacters(in: .whitespacesAndNewlines)
             if !q.isEmpty {
-                if let searched = await trySearchLrc(query: q, expectedTitle: cleanTitle, expectedArtist: cleanArtist) {
-                    if searched.isSynced {
-                        result = searched
-                    } else if result == nil {
-                        result = searched
-                    }
+                let searched = await trySearchLrc(
+                    query: q,
+                    expectedTitle: cleanTitle,
+                    expectedArtist: art,
+                    actualDuration: durationSeconds,
+                    additionalExpectedArtists: allArtists,
+                    expectedVersion: extracted.version
+                )
+                if consider(searched), let s = searched {
+                    return cacheAndReturn(s)
                 }
             }
         }
 
-        // Priority 3: Fallback to YouTube Music Official Native Lyrics
-        if (result == nil || result?.isSynced == false) && !videoId.isEmpty {
+        if let winner = bestCandidate, bestScore >= 80 {
+            if !winner.isSynced && !winner.plainLyrics.isEmpty {
+                let paced = calculateEstimatedSync(plain: winner.plainLyrics, durationSeconds: durationSeconds)
+                return cacheAndReturn(paced)
+            }
+            return cacheAndReturn(winner)
+        }
+
+        // Priority 3: YouTube Music Official Native Lyrics (tied directly to videoId) before title-only fallback
+        if !videoId.isEmpty {
             if let ytmLyrics = await fetchYouTubeMusicOfficialLyrics(videoId: videoId, durationSeconds: durationSeconds) {
-                result = ytmLyrics
+                return cacheAndReturn(ytmLyrics)
             }
         }
 
-        // If only plain lyrics were found, calculate musical pacing
-        if let candidate = result {
+        // Priority 4: Strict Title-Only LRCLIB Fallback
+        if !queryTitle.isEmpty {
+            let titleOnly = await trySearchLrc(
+                query: queryTitle,
+                expectedTitle: cleanTitle,
+                expectedArtist: cleanArtist,
+                actualDuration: durationSeconds,
+                additionalExpectedArtists: allArtists,
+                expectedVersion: extracted.version
+            )
+            _ = consider(titleOnly)
+        }
+
+        if let candidate = bestCandidate, bestScore >= 74 {
             if !candidate.isSynced && !candidate.plainLyrics.isEmpty {
                 let paced = calculateEstimatedSync(plain: candidate.plainLyrics, durationSeconds: durationSeconds)
                 return cacheAndReturn(paced)
@@ -519,36 +730,114 @@ final class LyricsEngine {
         return nil
     }
 
-    private func tryGetLrc(title: String, artist: String, duration: Int) async -> LyricsResult? {
+    private func tryGetLrc(
+        title: String,
+        artist: String,
+        duration: Int,
+        additionalExpectedArtists: [String] = [],
+        expectedVersion: String = ""
+    ) async -> LyricsResult? {
         guard !title.isEmpty,
               let encTitle = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let encArtist = artist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) else {
             return nil
         }
-        var urlStr = "https://lrclib.net/api/get?track_name=\(encTitle)&artist_name=\(encArtist)"
+        var urlsToTry: [String] = []
         if duration > 0 {
-            urlStr += "&duration=\(duration)"
+            urlsToTry.append("https://lrclib.net/api/get?track_name=\(encTitle)&artist_name=\(encArtist)&duration=\(duration)")
         }
-        guard let url = URL(string: urlStr) else { return nil }
+        urlsToTry.append("https://lrclib.net/api/get?track_name=\(encTitle)&artist_name=\(encArtist)")
 
-        var req = URLRequest(url: url, timeoutInterval: 5.0)
-        req.setValue("AURALIX-Music/1.0 (https://github.com/Pawas44/AURALIX)", forHTTPHeaderField: "User-Agent")
+        for urlStr in urlsToTry {
+            guard let url = URL(string: urlStr) else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 5.0)
+            req.setValue("AURALIX-Music/1.0 (https://github.com/Pawas44/AURALIX)", forHTTPHeaderField: "User-Agent")
 
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              let httpRes = response as? HTTPURLResponse, httpRes.statusCode == 200,
-              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            return nil
+            guard let (data, response) = try? await URLSession.shared.data(for: req),
+                  let httpRes = response as? HTTPURLResponse, httpRes.statusCode == 200,
+                  let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                continue
+            }
+
+            let candTitle = (json["trackName"] as? String) ?? ""
+            let candArtist = (json["artistName"] as? String) ?? ""
+            let candDur = Int((json["duration"] as? Double) ?? 0)
+            let synced = (json["syncedLyrics"] as? String) ?? ""
+            let isInstrumental = (json["instrumental"] as? Bool) ?? false
+
+            let scored = scoreCandidate(
+                candidateTitle: candTitle,
+                candidateArtist: candArtist,
+                candidateDurationSeconds: candDur,
+                hasSynced: !synced.isEmpty,
+                expectedTitle: title,
+                expectedArtist: artist,
+                actualDurationSeconds: duration,
+                additionalExpectedArtists: additionalExpectedArtists,
+                expectedVersion: expectedVersion,
+                isInstrumentalCandidate: isInstrumental
+            )
+            if scored.isAcceptable {
+                return parseLrcResponse(json, source: "LRCLIB", confidenceScore: scored.totalConfidenceScore)
+            }
         }
-        return parseLrcResponse(json, source: "LRCLIB")
+        return nil
     }
 
-    private func trySearchLrc(query: String, expectedTitle: String, expectedArtist: String) async -> LyricsResult? {
+    private func trySearchLrcStructured(
+        cleanTitle: String,
+        artist: String,
+        actualDuration: Int,
+        additionalExpectedArtists: [String] = [],
+        expectedVersion: String = ""
+    ) async -> LyricsResult? {
+        guard !cleanTitle.isEmpty, !artist.isEmpty,
+              let encT = cleanTitle.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let encA = artist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://lrclib.net/api/search?track_name=\(encT)&artist_name=\(encA)") else {
+            return nil
+        }
+        return await evaluateSearchUrl(
+            url: url,
+            expectedTitle: cleanTitle,
+            expectedArtist: artist,
+            actualDuration: actualDuration,
+            additionalExpectedArtists: additionalExpectedArtists,
+            expectedVersion: expectedVersion
+        )
+    }
+
+    private func trySearchLrc(
+        query: String,
+        expectedTitle: String,
+        expectedArtist: String,
+        actualDuration: Int = 0,
+        additionalExpectedArtists: [String] = [],
+        expectedVersion: String = ""
+    ) async -> LyricsResult? {
         guard !query.isEmpty,
               let encQ = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
               let url = URL(string: "https://lrclib.net/api/search?q=\(encQ)") else {
             return nil
         }
+        return await evaluateSearchUrl(
+            url: url,
+            expectedTitle: expectedTitle,
+            expectedArtist: expectedArtist,
+            actualDuration: actualDuration,
+            additionalExpectedArtists: additionalExpectedArtists,
+            expectedVersion: expectedVersion
+        )
+    }
 
+    private func evaluateSearchUrl(
+        url: URL,
+        expectedTitle: String,
+        expectedArtist: String,
+        actualDuration: Int,
+        additionalExpectedArtists: [String],
+        expectedVersion: String
+    ) async -> LyricsResult? {
         var req = URLRequest(url: url, timeoutInterval: 5.0)
         req.setValue("AURALIX-Music/1.0 (https://github.com/Pawas44/AURALIX)", forHTTPHeaderField: "User-Agent")
 
@@ -558,60 +847,48 @@ final class LyricsEngine {
             return nil
         }
 
-        let expTitleClean = expectedTitle.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let expArtistClean = expectedArtist.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         var bestCandidate: [String: Any]? = nil
-        var bestScore = -1
+        var bestConfidence = -1
+        var highestEffective = -1
 
         for item in arr {
-            let resTrack = ((item["trackName"] as? String) ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            let resArtist = ((item["artistName"] as? String) ?? "").lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let candTitle = (item["trackName"] as? String) ?? ""
+            let candArtist = (item["artistName"] as? String) ?? ""
+            let candDur = Int((item["duration"] as? Double) ?? 0)
+            let synced = (item["syncedLyrics"] as? String) ?? ""
+            let plain = (item["plainLyrics"] as? String) ?? ""
+            let isInstrumental = (item["instrumental"] as? Bool) ?? false
 
-            let titleMatches = resTrack.contains(expTitleClean) || expTitleClean.contains(resTrack) ||
-                shareSignificantWord(resTrack, expTitleClean)
+            if synced.isEmpty && plain.isEmpty { continue }
 
-            if !titleMatches { continue }
+            let scored = scoreCandidate(
+                candidateTitle: candTitle,
+                candidateArtist: candArtist,
+                candidateDurationSeconds: candDur,
+                hasSynced: !synced.isEmpty,
+                expectedTitle: expectedTitle,
+                expectedArtist: expectedArtist,
+                actualDurationSeconds: actualDuration,
+                additionalExpectedArtists: additionalExpectedArtists,
+                expectedVersion: expectedVersion,
+                isInstrumentalCandidate: isInstrumental
+            )
 
-            let isGenericArtist = expArtistClean.isEmpty || expArtistClean.contains("topic") || expArtistClean.contains("vevo")
-            var artistMatches = true
-            if !isGenericArtist {
-                artistMatches = resArtist.contains(expArtistClean) || expArtistClean.contains(resArtist) ||
-                    shareSignificantWord(resArtist, expArtistClean)
-            }
-
-            if !artistMatches { continue }
-
-            let hasSynced = !((item["syncedLyrics"] as? String) ?? "").isEmpty
-            let hasPlain = !((item["plainLyrics"] as? String) ?? "").isEmpty
-            if !hasSynced && !hasPlain { continue }
-
-            var score = 0
-            if hasSynced { score += 50 }
-            if hasPlain { score += 5 }
-            if resArtist == expArtistClean { score += 30 }
-            if resTrack == expTitleClean { score += 30 }
-
-            if score > bestScore {
-                bestScore = score
+            let effective = scored.totalConfidenceScore + (!synced.isEmpty ? 8 : 0)
+            if scored.isAcceptable && effective > highestEffective {
+                highestEffective = effective
+                bestConfidence = scored.totalConfidenceScore
                 bestCandidate = item
             }
         }
 
         if let best = bestCandidate {
-            return parseLrcResponse(best, source: "LRCLIB")
+            return parseLrcResponse(best, source: "LRCLIB", confidenceScore: bestConfidence)
         }
         return nil
     }
 
-    private func shareSignificantWord(_ s1: String, _ s2: String) -> Bool {
-        let stopwords: Set<String> = ["the", "and", "official", "audio", "video", "feat", "with", "prod"]
-        let delimiters = CharacterSet(charactersIn: " -_./&|()")
-        let w1 = s1.components(separatedBy: delimiters).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { $0.count > 2 && !stopwords.contains($0) }
-        let w2 = s2.components(separatedBy: delimiters).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { $0.count > 2 && !stopwords.contains($0) }
-        return w1.contains { w2.contains($0) }
-    }
-
-    private func parseLrcResponse(_ json: [String: Any], source: String = "LRCLIB") -> LyricsResult? {
+    private func parseLrcResponse(_ json: [String: Any], source: String = "LRCLIB", confidenceScore: Int = 100) -> LyricsResult? {
         let synced = (json["syncedLyrics"] as? String) ?? ""
         let plain = (json["plainLyrics"] as? String) ?? ""
 
@@ -623,7 +900,7 @@ final class LyricsEngine {
                     plainLyrics: plain,
                     isSynced: true,
                     isEstimated: false,
-                    confidenceScore: 100,
+                    confidenceScore: confidenceScore,
                     source: source
                 )
             }
@@ -642,7 +919,7 @@ final class LyricsEngine {
                 plainLyrics: plain,
                 isSynced: false,
                 isEstimated: false,
-                confidenceScore: 70,
+                confidenceScore: confidenceScore,
                 source: "\(source) (Plain)"
             )
         }

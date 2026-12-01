@@ -216,7 +216,7 @@ struct SearchScreenView: View {
                                                     )
                                                     onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
                                                 } else {
-                                                    onVideoSelected(topMatch, filteredSongs)
+                                                    onVideoSelected(topMatch, [topMatch])
                                                 }
                                             }) {
                                                 let artistName = !topMatch.artist.isEmpty ? topMatch.artist : topMatch.channelName
@@ -326,7 +326,21 @@ struct SearchScreenView: View {
                                                 .padding(.vertical, 6)
                                             }
                                         } else {
-                                            Button(action: { onVideoSelected(item, filteredSongs) }) {
+                                            Button(action: {
+                                                if item.category == "Album" || item.id.hasPrefix("OLAK5uy_") || item.id.hasPrefix("MPREb_") {
+                                                    let album = AlbumItem(
+                                                        id: item.id,
+                                                        title: item.title,
+                                                        artist: item.artist.isEmpty ? item.channelName : item.artist,
+                                                        coverUrl: item.thumbnailUrl,
+                                                        year: "Album",
+                                                        trackCount: 0
+                                                    )
+                                                    onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
+                                                } else {
+                                                    onVideoSelected(item, [item])
+                                                }
+                                            }) {
                                                 let artistName = !item.artist.isEmpty ? item.artist : item.channelName
                                                 let rowThumbUrl = ArtworkUrlHelper.getHighResArtworkUrl(item.thumbnailUrl, videoId: item.id)
                                                 HStack(spacing: 12) {
@@ -417,7 +431,21 @@ struct SearchScreenView: View {
                                                 .padding(.vertical, 6)
                                             }
                                         } else {
-                                            Button(action: { onVideoSelected(item, filteredSongs) }) {
+                                            Button(action: {
+                                                if item.category == "Album" || item.id.hasPrefix("OLAK5uy_") || item.id.hasPrefix("MPREb_") {
+                                                    let album = AlbumItem(
+                                                        id: item.id,
+                                                        title: item.title,
+                                                        artist: item.artist.isEmpty ? item.channelName : item.artist,
+                                                        coverUrl: item.thumbnailUrl,
+                                                        year: "Album",
+                                                        trackCount: 0
+                                                    )
+                                                    onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
+                                                } else {
+                                                    onVideoSelected(item, [item])
+                                                }
+                                            }) {
                                                 HStack(spacing: 12) {
                                                     AsyncImage(url: URL(string: item.thumbnailUrl)) { img in
                                                         img.resizable().aspectRatio(16/9, contentMode: .fill)

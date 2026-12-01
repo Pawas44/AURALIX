@@ -227,7 +227,7 @@ struct MusicLibraryView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(userData.watchHistory.prefix(12)) { track in
-                                    Button(action: { onTrackSelected(track, userData.watchHistory) }) {
+                                    Button(action: { onTrackSelected(track, [track]) }) {
                                         VStack(alignment: .leading, spacing: 6) {
                                             AsyncImage(url: URL(string: track.thumbnailUrl)) { img in
                                                 img.resizable().aspectRatio(contentMode: .fill)
@@ -271,7 +271,7 @@ struct MusicLibraryView: View {
                             HStack(spacing: 12) {
                                 ForEach(sampleTracks) { track in
                                     MadeForYouTrackCard(track: track) {
-                                        onTrackSelected(track, userData.watchHistory)
+                                        onTrackSelected(track, [track])
                                     }
                                 }
                             }

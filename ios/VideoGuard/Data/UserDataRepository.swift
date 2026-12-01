@@ -653,13 +653,15 @@ class UserDataRepository: ObservableObject {
             self.dislikedVideos.remove(video.id)
             if let idx = self.playlists.firstIndex(where: { $0.id == "liked_videos" }) {
                 var vids = self.playlists[idx].videos
-                if vids.contains(where: { $0.id == video.id }) {
+                let wasLiked = vids.contains(where: { $0.id == video.id })
+                if wasLiked {
                     vids.removeAll { $0.id == video.id }
                 } else {
                     vids.insert(video, at: 0)
                 }
                 self.playlists[idx].videos = vids
                 self.savePlaylists()
+                UserTasteProfile.shared.recordTrackLiked(video, isLiked: !wasLiked)
             }
         }
     }
@@ -682,6 +684,10 @@ class UserDataRepository: ObservableObject {
                 self.dislikedVideos.remove(videoId)
             } else {
                 self.dislikedVideos.insert(videoId)
+                if let match = self.watchHistory.first(where: { $0.id == videoId }) ??
+                    MediaPlaybackService.shared.currentTrack {
+                    UserTasteProfile.shared.recordTrackDisliked(match)
+                }
                 if let idx = self.playlists.firstIndex(where: { $0.id == "liked_videos" }) {
                     self.playlists[idx].videos.removeAll { $0.id == videoId }
                     self.savePlaylists()
@@ -740,6 +746,7 @@ class UserDataRepository: ObservableObject {
                 if !self.playlists[idx].videos.contains(where: { $0.id == video.id }) {
                     self.playlists[idx].videos.insert(video, at: 0)
                     self.savePlaylists()
+                    UserTasteProfile.shared.recordTrackAddedToPlaylist(video)
                 }
             }
         }

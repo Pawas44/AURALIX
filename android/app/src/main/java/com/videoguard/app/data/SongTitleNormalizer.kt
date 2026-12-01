@@ -54,7 +54,8 @@ object SongTitleNormalizer {
      * Normalizes punctuation and excessive whitespace.
      */
     fun cleanPunctuation(text: String): String {
-        return PUNCTUATION_REGEX.replace(text, " ")
+        val dollarNormalized = text.replace("$", "s").replace("&", " and ")
+        return PUNCTUATION_REGEX.replace(dollarNormalized, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
     }
@@ -145,12 +146,12 @@ object SongTitleNormalizer {
         if (n1 == n2) return 1.0f
         if (n1.isBlank() || n2.isBlank()) return 0.0f
 
-        // Exact containment check
+        // Exact containment check (require meaningful length to avoid short word false matches)
         if (n1.contains(n2) || n2.contains(n1)) {
             val minLen = minOf(n1.length, n2.length).toFloat()
             val maxLen = maxOf(n1.length, n2.length).toFloat()
             val containmentScore = minLen / maxLen
-            if (containmentScore >= 0.7f) return containmentScore
+            if (minLen >= 4f && containmentScore >= 0.72f) return containmentScore
         }
 
         // Token Set Ratio

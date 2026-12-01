@@ -137,8 +137,8 @@ fun MusicPlayerScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val liveQueue by com.videoguard.app.service.PlaybackController.playbackQueue.collectAsState()
+    val isLoadingRelated by com.videoguard.app.service.PlaybackController.isReplenishingQueueState.collectAsState()
     var dynamicRelated by remember(track.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var isLoadingRelated by remember(track.id) { mutableStateOf(false) }
     var isSheetExpanded by remember { mutableStateOf(false) }
 
     var extractedPalette by remember(track.id, track.thumbnailUrl) {
@@ -157,16 +157,8 @@ fun MusicPlayerScreen(
             if (offlineList.size > 1) {
                 dynamicRelated = offlineList.filter { it.id != track.id }
             }
-        } else if (liveQueue.size <= 1) {
-            isLoadingRelated = true
-            try {
-                val results = com.videoguard.app.data.YouTubeSearchEngine.getRelatedVideos(track, isMusicOnly = true)
-                if (results.isNotEmpty()) {
-                    dynamicRelated = results
-                    com.videoguard.app.service.PlaybackController.setQueue(listOf(track) + results)
-                }
-            } catch (e: Exception) {}
-            isLoadingRelated = false
+        } else {
+            com.videoguard.app.service.PlaybackController.replenishQueueIfNeeded(track)
         }
     }
 
@@ -183,7 +175,7 @@ fun MusicPlayerScreen(
                 listOf(track) + dynamicRelated
             }
             else -> {
-                listOf(track) + VideoRepository.getMusicTracks().filter { it.id != track.id }
+                listOf(track)
             }
         }
         rawList.distinctBy { it.id }
@@ -302,6 +294,26 @@ fun MusicPlayerScreen(
         isLoadingLyrics = false
     }
 
+    // If initial fetch had no duration and found no lyrics, retry once actual player duration loads
+    LaunchedEffect(track.id, duration > 15f) {
+        if (duration > 15f && !isLoadingLyrics && lyricsResult == null) {
+            isLoadingLyrics = true
+            try {
+                lyricsResult = com.videoguard.app.data.LyricsEngine.getLyrics(
+                    trackTitle = track.originalTitle.ifBlank { track.title },
+                    artistName = track.originalArtist.ifBlank { track.artist },
+                    durationSeconds = duration.toInt(),
+                    videoId = track.id,
+                    context = context,
+                    description = track.description,
+                    channelName = track.channelName,
+                    album = track.album
+                )
+            } catch (e: Exception) {}
+            isLoadingLyrics = false
+        }
+    }
+
     val activeQueue = remember(liveQueue, track.id) {
         if (liveQueue.isNotEmpty() && liveQueue.any { it.id == track.id }) {
             liveQueue
@@ -357,7 +369,7 @@ fun MusicPlayerScreen(
                     val settledTrack = safeActiveQueue[settledPage]
                     if (settledTrack.id != track.id) {
                         try {
-                            com.videoguard.app.service.PlaybackController.playTrack(settledTrack, safeActiveQueue)
+                            com.videoguard.app.service.PlaybackController.playTrack(settledTrack, safeActiveQueue, preserveQueueMode = true)
                         } catch (e: Exception) {
                             e.printStackTrace()
                         }
@@ -1645,7 +1657,7 @@ fun MusicPlayerScreen(
                                                         )
                                                         .clickable {
                                                             val activeQueue = if (liveQueue.size > 1) liveQueue else listOf(track) + queueTracks
-                                                            com.videoguard.app.service.PlaybackController.playTrack(qTrack, activeQueue)
+                                                            com.videoguard.app.service.PlaybackController.playTrack(qTrack, activeQueue, preserveQueueMode = true)
                                                         }
                                                         .padding(horizontal = if (isCurrentlyPlaying) 8.dp else 4.dp, vertical = 6.dp),
                                                     verticalAlignment = Alignment.CenterVertically
@@ -1900,7 +1912,7 @@ fun MusicPlayerScreen(
                                     .clickable {
                                         val parsed = com.videoguard.app.data.LyricsEngine.parseCustomLrc(item.syncedLyrics, item.plainLyrics)
                                         lyricsResult = parsed
-                                        com.videoguard.app.data.LyricsEngine.saveLyricsToDisk(context, track.id, parsed)
+                                        com.videoguard.app.data.LyricsEngine.saveLyricsToDisk(context, track.id, parsed, isUserSelected = true)
                                         showWrongLyricsDialog = false
                                         android.widget.Toast.makeText(context, "Lyrics updated!", android.widget.Toast.LENGTH_SHORT).show()
                                     }

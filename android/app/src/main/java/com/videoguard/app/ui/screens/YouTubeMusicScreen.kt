@@ -246,7 +246,7 @@ fun YouTubeMusicScreen(
         items(madeForYouList.take(6), key = { "mfy_${it.id}" }) { track ->
             SmartTrackRow(
                 track = track,
-                onClick = { onTrackSelected(track, madeForYouList) },
+                onClick = { onTrackSelected(track, listOf(track)) },
                 onMoreClick = { selectedTrackForOptions = track }
             )
         }
@@ -302,7 +302,7 @@ fun YouTubeMusicScreen(
                         items(spotifyTasteTracks.take(20), key = { "sp_taste_${it.id}" }) { track ->
                             SpotifyTasteCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, spotifyTasteTracks) }
+                                onClick = { onTrackSelected(track, listOf(track)) }
                             )
                         }
                     }
@@ -458,7 +458,7 @@ fun YouTubeMusicScreen(
                         items(tracks, key = { "because_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, tracks) }
+                                onClick = { onTrackSelected(track, listOf(track)) }
                             )
                         }
                     }
@@ -486,7 +486,7 @@ fun YouTubeMusicScreen(
                     items(smartFeed.continueListening, key = { "cont_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, smartFeed.continueListening) }
+                            onClick = { onTrackSelected(track, listOf(track)) }
                         )
                     }
                 }
@@ -520,7 +520,7 @@ fun YouTubeMusicScreen(
                     items(smartFeed.yourMostPlayed, key = { "repeat_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, smartFeed.yourMostPlayed) }
+                            onClick = { onTrackSelected(track, listOf(track)) }
                         )
                     }
                 }
@@ -555,7 +555,7 @@ fun YouTubeMusicScreen(
                         items(genreTracks, key = { "genre_${genre}_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, genreTracks) }
+                                onClick = { onTrackSelected(track, listOf(track)) }
                             )
                         }
                     }
@@ -590,7 +590,7 @@ fun YouTubeMusicScreen(
                     items(smartFeed.hiddenGems, key = { "gem_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, smartFeed.hiddenGems) }
+                            onClick = { onTrackSelected(track, listOf(track)) }
                         )
                     }
                 }
@@ -618,7 +618,7 @@ fun YouTubeMusicScreen(
                     items(recommendedList, key = { "video_${it.id}" }) { track ->
                         VideoMusicCard(
                             track = track,
-                            onClick = { onTrackSelected(track, recommendedList) }
+                            onClick = { onTrackSelected(track, listOf(track)) }
                         )
                     }
                 }
@@ -650,7 +650,7 @@ fun YouTubeMusicScreen(
             items(smartFeed.trendingInFavouriteGenres.take(6), key = { "trending_${it.id}" }) { track ->
                 SmartTrackRow(
                     track = track,
-                    onClick = { onTrackSelected(track, smartFeed.trendingInFavouriteGenres) },
+                    onClick = { onTrackSelected(track, listOf(track)) },
                     onMoreClick = { selectedTrackForOptions = track }
                 )
             }

@@ -302,7 +302,7 @@ struct MainView: View {
                             onPrevTrack: { playbackService.prevTrack() },
                             onTrackSelected: { newTrack in
                                 let q = playbackService.playbackQueue.isEmpty ? [video] : playbackService.playbackQueue
-                                playbackService.playTrack(newTrack, queue: q)
+                                playbackService.playTrack(newTrack, queue: q, preserveQueueMode: true)
                             },
                             isBackgroundPlay: playbackService.isBackgroundPlayEnabled,
                             onToggleBackgroundPlay: { playbackService.toggleBackgroundPlay() },

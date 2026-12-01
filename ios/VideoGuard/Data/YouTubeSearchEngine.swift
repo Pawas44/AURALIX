@@ -24,10 +24,102 @@ struct YouTubeSearchEngine {
     }
 
     func getSongRadio(videoId: String) async throws -> [VideoItem] {
-        if let video = VideoRepository.getMusicTracks().first(where: { $0.id == videoId }) {
-            return await Self.getRelatedVideos(video: video, isMusicOnly: true)
+        return await Self.getSongRadio(videoId: videoId)
+    }
+
+    static func getSongRadio(videoId: String) async -> [VideoItem] {
+        guard !videoId.isEmpty,
+              let url = URL(string: "https://music.youtube.com/youtubei/v1/next") else {
+            return []
         }
-        return await Self.searchVideos(query: "\(videoId) radio", isMusicOnly: true)
+
+        var req = URLRequest(url: url, timeoutInterval: 8.0)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", forHTTPHeaderField: "User-Agent")
+        req.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
+        req.setValue("1.20240101.01.00", forHTTPHeaderField: "X-YouTube-Client-Version")
+
+        let payload: [String: Any] = [
+            "context": [
+                "client": [
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": "1.20240101.01.00",
+                    "hl": "en",
+                    "gl": "IN"
+                ]
+            ],
+            "videoId": videoId,
+            "playlistId": "RDAMVM\(videoId)",
+            "enablePersistentPlaylistPanel": true,
+            "tunerSettingValue": "AUTOMIX_SETTING_NORMAL",
+            "watchEndpointMusicSupportedConfigs": [
+                "watchEndpointMusicConfig": [
+                    "hasPersistentPlaylistPanel": true,
+                    "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                ]
+            ]
+        ]
+        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let root = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+
+        var tracks: [VideoItem] = []
+        var seen = Set<String>()
+        extractRadioTracks(node: root, out: &tracks, seenIds: &seen)
+        return tracks.filter { $0.id != videoId }
+    }
+
+    private static func extractRadioTracks(node: Any, out: inout [VideoItem], seenIds: inout Set<String>) {
+        if let dict = node as? [String: Any] {
+            if let ppvr = dict["playlistPanelVideoRenderer"] as? [String: Any] {
+                let vid = (ppvr["videoId"] as? String) ?? ""
+                let titleRuns = ((ppvr["title"] as? [String: Any])?["runs"] as? [[String: Any]])
+                let title = ((titleRuns?.first?["text"] as? String) ?? ((ppvr["title"] as? [String: Any])?["simpleText"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let longRuns = (ppvr["longBylineText"] as? [String: Any])?["runs"] as? [[String: Any]]
+                let shortRuns = (ppvr["shortBylineText"] as? [String: Any])?["runs"] as? [[String: Any]]
+                let artist = (longRuns?.first?["text"] as? String) ?? (shortRuns?.first?["text"] as? String) ?? "YouTube Music"
+                let thumbs = (ppvr["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]]
+                var thumb = (thumbs?.last?["url"] as? String) ?? "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"
+                if thumb.hasPrefix("//") { thumb = "https:\(thumb)" }
+                thumb = ArtworkUrlHelper.getHighResArtworkUrl(thumb, videoId: vid)
+                let lenRuns = (ppvr["lengthText"] as? [String: Any])?["runs"] as? [[String: Any]]
+                let dur = (lenRuns?.first?["text"] as? String) ?? ((ppvr["lengthText"] as? [String: Any])?["simpleText"] as? String) ?? "3:30"
+
+                if !vid.isEmpty && !title.isEmpty && seenIds.insert(vid).inserted {
+                    out.append(VideoItem(
+                        id: vid,
+                        title: title,
+                        channelName: artist,
+                        channelAvatarUrl: thumb,
+                        subscriberCount: "Song Track",
+                        thumbnailUrl: thumb,
+                        views: "Song",
+                        uploadTime: "YouTube Music",
+                        duration: dur,
+                        description: "\(title) - \(artist)",
+                        likes: "50K",
+                        isMusicTrack: true,
+                        artist: artist,
+                        album: "Single",
+                        lyrics: "",
+                        category: "Music"
+                    ))
+                }
+            }
+            for (_, val) in dict {
+                extractRadioTracks(node: val, out: &out, seenIds: &seenIds)
+            }
+        } else if let arr = node as? [Any] {
+            for item in arr {
+                extractRadioTracks(node: item, out: &out, seenIds: &seenIds)
+            }
+        }
     }
 
     static let trendingSearches = [
@@ -437,6 +529,13 @@ struct YouTubeSearchEngine {
     }
 
     static func getRelatedVideos(video: VideoItem, isMusicOnly: Bool = false) async -> [VideoItem] {
+        if isMusicOnly {
+            let songRadio = await getSongRadio(videoId: video.id)
+            if !songRadio.isEmpty {
+                return songRadio
+            }
+        }
+
         // Strip bracketed tags like [Official Video] or (Lyrics)
         let cleanTitle = video.title.replacingOccurrences(of: #"[\[\(].*?[\]\)]"#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -450,13 +549,17 @@ struct YouTubeSearchEngine {
             query = cleanTitle.isEmpty ? video.title : cleanTitle
         }
 
-        let res = await searchVideos(query: query, isMusicOnly: isMusicOnly, page: 0).filter { $0.id != video.id }
-        if !res.isEmpty { return res }
-
+        var candidates = await searchVideos(query: query, isMusicOnly: isMusicOnly, page: 0).filter { $0.id != video.id }
         let secondaryQuery = video.artist.isEmpty ? video.channelName : video.artist
-        if !secondaryQuery.isEmpty {
-            let sec = await searchVideos(query: secondaryQuery, isMusicOnly: isMusicOnly, page: 0).filter { $0.id != video.id }
-            if !sec.isEmpty { return sec }
+        if candidates.count < 10 && !secondaryQuery.isEmpty {
+            let sec = await searchVideos(query: "\(secondaryQuery) songs", isMusicOnly: isMusicOnly, page: 0).filter { $0.id != video.id }
+            candidates.append(contentsOf: sec)
+        }
+
+        var seen = Set<String>()
+        let distinct = candidates.filter { seen.insert($0.id).inserted && $0.id != video.id }
+        if !distinct.isEmpty {
+            return distinct.sorted { SongSimilarityEngine.computeSimilarity(video, $0) > SongSimilarityEngine.computeSimilarity(video, $1) }
         }
 
         if isMusicOnly {
