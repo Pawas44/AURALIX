@@ -616,7 +616,7 @@ class MediaPlaybackService: ObservableObject {
             let effectiveSeed = currentQueue.last ?? track
             let profile = UserTasteProfile.shared
 
-            let (userHistory, userPlaylists, smartFeed, syncFeed, blockedSnapshot, blockedKeySnapshot, recentSnapshot) = await MainActor.run {
+            let (userHistory, userPlaylists, smartFeed, syncFeed, blockedSnapshot, blockedKeySnapshot, recentSnapshot, shuffledSnapshot) = await MainActor.run {
                 (
                     UserDataRepository.shared.watchHistory,
                     UserDataRepository.shared.playlists,
@@ -624,7 +624,8 @@ class MediaPlaybackService: ObservableObject {
                     YouTubeSyncEngine.shared.musicFeed,
                     self.sessionBlockedIds,
                     self.sessionBlockedKeys,
-                    self.recentPlayedTrackIds
+                    self.recentPlayedTrackIds,
+                    self.isShuffled
                 )
             }
 
@@ -751,7 +752,7 @@ class MediaPlaybackService: ObservableObject {
             var artistCounts: [String: Int] = [:]
             var accepted: [VideoItem] = []
 
-            let ordered = isShuffled ? Array(scored.prefix(24)).shuffled() : scored
+            let ordered = shuffledSnapshot ? Array(scored.prefix(24)).shuffled() : scored
             for cand in ordered {
                 let cTitle = cleanSongTitle(cand.title)
                 if cTitle.count >= 3 {

@@ -431,21 +431,7 @@ struct SearchScreenView: View {
                                                 .padding(.vertical, 6)
                                             }
                                         } else {
-                                            Button(action: {
-                                                if item.category == "Album" || item.id.hasPrefix("OLAK5uy_") || item.id.hasPrefix("MPREb_") {
-                                                    let album = AlbumItem(
-                                                        id: item.id,
-                                                        title: item.title,
-                                                        artist: item.artist.isEmpty ? item.channelName : item.artist,
-                                                        coverUrl: item.thumbnailUrl,
-                                                        year: "Album",
-                                                        trackCount: 0
-                                                    )
-                                                    onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
-                                                } else {
-                                                    onVideoSelected(item, [item])
-                                                }
-                                            }) {
+                                            Button(action: { onVideoSelected(item, [item]) }) {
                                                 HStack(spacing: 12) {
                                                     AsyncImage(url: URL(string: item.thumbnailUrl)) { img in
                                                         img.resizable().aspectRatio(16/9, contentMode: .fill)
