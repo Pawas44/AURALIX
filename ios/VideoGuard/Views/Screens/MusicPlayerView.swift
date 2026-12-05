@@ -27,7 +27,6 @@ struct MusicPlayerView: View {
         case addToPlaylist
         case jam
         case fixLyrics
-        case queue
         case moreOptions
         case audioQuality
         case equalizer
@@ -37,6 +36,7 @@ struct MusicPlayerView: View {
     }
 
     @State private var activeSheet: ActiveMusicPlayerSheet? = nil
+    @State private var showFullQueueScreen = false
     @State private var isResolvingAlbum = false
     @State private var unavailableAlbumTrack: VideoItem? = nil
     @State private var showUnavailableAlbumAlert = false
@@ -218,56 +218,72 @@ struct MusicPlayerView: View {
 
                     Spacer(minLength: 8)
 
-                    // Title & Action Icons Section (PlaylistAdd, Download, Lyrics, Like)
+                    // Frosted Lyrics Pill + Compact Utility Buttons (Add, Download)
                     HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(track.title)
-                                .font(.system(size: 19, weight: .bold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-
-                            Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                .font(.system(size: 14))
-                                .foregroundColor(Color(hex: 0xAAAAAA))
-                                .lineLimit(1)
-                        }
-
-                        Spacer()
-
-                        Button(action: { activeSheet = .addToPlaylist }) {
-                            Image(systemName: "plus.circle")
-                                .font(.system(size: 20))
-                                .foregroundColor(.white)
-                                .frame(width: 34, height: 34)
-                        }
-
-                        Button(action: {
-                            userData.startDownload(video: track)
-                        }) {
-                            Image(systemName: userData.isDownloaded(id: track.id) ? "checkmark.circle.fill" : "arrow.down.circle")
-                                .font(.system(size: 20))
-                                .foregroundColor(userData.isDownloaded(id: track.id) ? AppTheme.ytMusicRedAccent : .white)
-                                .frame(width: 34, height: 34)
-                        }
-
                         Button(action: {
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                                 showInPlayerLyrics.toggle()
                             }
                         }) {
-                            Image(systemName: "music.note")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundColor(showInPlayerLyrics ? Color(hex: 0x3EA6FF) : .white)
-                                .frame(width: 34, height: 34)
-                                .background(showInPlayerLyrics ? Color(hex: 0x1E3A5F) : Color.clear)
+                            Text("Lyrics")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(showInPlayerLyrics ? Color(hex: 0x22D3EE) : .white)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 7)
+                                .background(showInPlayerLyrics ? Color(hex: 0x22D3EE).opacity(0.18) : Color.white.opacity(0.15))
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(showInPlayerLyrics ? Color(hex: 0x22D3EE).opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
+                                )
+                        }
+
+                        Spacer()
+
+                        Button(action: { activeSheet = .addToPlaylist }) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 32, height: 32)
+                                .background(Color.white.opacity(0.13))
                                 .clipShape(Circle())
                         }
 
+                        Button(action: {
+                            userData.startDownload(video: track)
+                        }) {
+                            Image(systemName: userData.isDownloaded(id: track.id) ? "checkmark" : "arrow.down")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(userData.isDownloaded(id: track.id) ? Color(hex: 0x22D3EE) : .white)
+                                .frame(width: 32, height: 32)
+                                .background(userData.isDownloaded(id: track.id) ? Color(hex: 0x22D3EE).opacity(0.18) : Color.white.opacity(0.13))
+                                .clipShape(Circle())
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 10)
+
+                    // Title, Artist & Favorite Heart Row
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title)
+                                .font(.system(size: 21, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+
+                            Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundColor(Color.white.opacity(0.75))
+                                .lineLimit(1)
+                        }
+
+                        Spacer()
+
                         Button(action: { userData.toggleLike(track) }) {
-                            Image(systemName: userData.isLiked(track.id) ? "hand.thumbsup.fill" : "hand.thumbsup")
-                                .font(.system(size: 20))
-                                .foregroundColor(userData.isLiked(track.id) ? AppTheme.ytMusicRedAccent : .white)
-                                .frame(width: 34, height: 34)
+                            Image(systemName: userData.isLiked(track.id) ? "heart.fill" : "heart")
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundColor(userData.isLiked(track.id) ? Color(hex: 0x22D3EE) : .white)
+                                .frame(width: 38, height: 38)
                         }
                     }
                     .padding(.horizontal, 22)
@@ -383,19 +399,10 @@ struct MusicPlayerView: View {
                     onDismiss: { activeSheet = nil }
                 )
                 .presentationDetents([.medium, .large])
-            case .queue:
-                MusicQueueSheetView(
-                    currentTrack: track,
-                    isPlaying: isPlaying,
-                    onTrackSelected: { selected in
-                        onTrackSelected(selected)
-                    },
-                    onDismiss: { activeSheet = nil }
-                )
-                .presentationDetents([.medium, .large])
             case .moreOptions:
                 MoreOptionsSheetView(
                     track: track,
+                    playingFromText: playingFromLabel,
                     eqSubtitle: selectedEqProfile,
                     qualitySubtitle: playbackService.playbackQuality,
                     onViewAlbum: {
@@ -428,7 +435,7 @@ struct MusicPlayerView: View {
                     },
                     onDismiss: { activeSheet = nil }
                 )
-                .presentationDetents([.height(310)])
+                .presentationDetents([.height(340)])
             case .audioQuality:
                 AudioQualitySheetView(onDismiss: { activeSheet = nil })
                     .presentationDetents([.height(360)])
@@ -439,6 +446,22 @@ struct MusicPlayerView: View {
                 CastDeviceSheetView(onDismiss: { activeSheet = nil })
                     .presentationDetents([.height(320)])
             }
+        }
+        .fullScreenCover(isPresented: $showFullQueueScreen) {
+            MusicQueueSheetView(
+                currentTrack: track,
+                isPlaying: isPlaying,
+                playingFromText: playingFromLabel,
+                onPlayPauseToggle: onPlayPauseToggle,
+                onTrackSelected: { selected in
+                    onTrackSelected(selected)
+                },
+                onAlbumClick: { playlist in
+                    showFullQueueScreen = false
+                    onAlbumClick?(playlist)
+                },
+                onDismiss: { showFullQueueScreen = false }
+            )
         }
         .alert(
             (unavailableAlbumTrack?.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame)
@@ -711,12 +734,15 @@ struct MusicPlayerView: View {
             Button(action: onPlayPauseToggle) {
                 ZStack {
                     Circle()
-                        .fill(Color.white)
-                        .frame(width: 64, height: 64)
-                        .shadow(color: Color.black.opacity(0.35), radius: 8, x: 0, y: 4)
+                        .fill(Color.white.opacity(0.18))
+                        .frame(width: 66, height: 66)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                        )
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 28))
-                        .foregroundColor(.black)
+                        .font(.system(size: 27, weight: .semibold))
+                        .foregroundColor(.white)
                 }
             }
 
@@ -740,65 +766,40 @@ struct MusicPlayerView: View {
         }
     }
 
-    private var amazonActionRow: some View {
-        HStack(spacing: 4) {
-            Button(action: shareCurrentTrack) {
-                VStack(spacing: 4) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 18, weight: .medium))
-                    Text("Share")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-
-            Button(action: { activeSheet = .cast }) {
-                VStack(spacing: 4) {
-                    Image(systemName: "airplayaudio")
-                        .font(.system(size: 18, weight: .medium))
-                    Text("Cast")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-
-            Button(action: { activeSheet = .queue }) {
-                VStack(spacing: 4) {
-                    Image(systemName: "list.bullet.below.rectangle")
-                        .font(.system(size: 18, weight: .medium))
-                    Text("Queue")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-
-            Button(action: { activeSheet = .moreOptions }) {
-                VStack(spacing: 4) {
-                    Image(systemName: "ellipsis")
-                        .rotationEffect(.degrees(90))
-                        .font(.system(size: 18, weight: .medium))
-                    Text("More")
-                        .font(.system(size: 11, weight: .medium))
-                }
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
+    private var playingFromLabel: String {
+        let alb = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !alb.isEmpty && alb.caseInsensitiveCompare("Unknown") != .orderedSame && alb.caseInsensitiveCompare("Single") != .orderedSame {
+            return alb
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(Color.white.opacity(0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-        )
+        return track.artist.isEmpty ? track.channelName : track.artist
+    }
+
+    private var amazonActionRow: some View {
+        HStack {
+            amazonCircleButton(icon: "square.and.arrow.up", action: shareCurrentTrack)
+            Spacer()
+            amazonCircleButton(icon: "airplayaudio", action: { activeSheet = .cast })
+            Spacer()
+            amazonCircleButton(icon: "text.line.first.and.arrowtriangle.forward", action: { showFullQueueScreen = true })
+            Spacer()
+            amazonCircleButton(icon: "ellipsis", action: { activeSheet = .moreOptions })
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func amazonCircleButton(icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .medium))
+                .foregroundColor(.white)
+                .frame(width: 46, height: 46)
+                .background(Color.white.opacity(0.13))
+                .clipShape(Circle())
+                .overlay(
+                    Circle()
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+        }
     }
 
     private func shareCurrentTrack() {
@@ -824,11 +825,18 @@ struct MusicPlayerView: View {
 private struct MusicQueueSheetView: View {
     let currentTrack: VideoItem
     let isPlaying: Bool
+    let playingFromText: String
+    let onPlayPauseToggle: () -> Void
     let onTrackSelected: (VideoItem) -> Void
+    let onAlbumClick: (UserPlaylist) -> Void
     let onDismiss: () -> Void
 
     @ObservedObject var playbackService = MediaPlaybackService.shared
+    @ObservedObject var userData = UserDataRepository.shared
     @State private var showClearConfirm = false
+    @State private var unavailableAlbumTrack: VideoItem? = nil
+    @State private var showUnavailableAlbumAlert = false
+    @State private var waveActive = false
 
     private var queue: [VideoItem] {
         playbackService.playbackQueue.isEmpty ? [currentTrack] : playbackService.playbackQueue
@@ -836,6 +844,10 @@ private struct MusicQueueSheetView: View {
 
     private var currentIdx: Int {
         queue.firstIndex(where: { $0.id == currentTrack.id }) ?? 0
+    }
+
+    private var previousItems: [VideoItem] {
+        currentIdx > 0 ? Array(queue[0..<currentIdx]) : []
     }
 
     private var nowPlayingItem: VideoItem {
@@ -846,125 +858,109 @@ private struct MusicQueueSheetView: View {
         currentIdx + 1 < queue.count ? Array(queue[(currentIdx + 1)...]) : []
     }
 
+    private var isUltraHd: Bool {
+        playbackService.playbackQuality.localizedCaseInsensitiveContains("1080")
+            || playbackService.playbackQuality.localizedCaseInsensitiveContains("Auto")
+    }
+
     var body: some View {
-        NavigationView {
+        ZStack(alignment: .bottom) {
+            Color(hex: 0x0B0C10).ignoresSafeArea()
+
+            AsyncImage(url: URL(string: nowPlayingItem.thumbnailUrl)) { img in
+                img.resizable().aspectRatio(contentMode: .fill)
+            } placeholder: {
+                EmptyView()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .blur(radius: 56)
+            .opacity(0.45)
+            .ignoresSafeArea()
+
+            LinearGradient(
+                colors: [Color.black.opacity(0.45), Color.black.opacity(0.68), Color.black.opacity(0.92)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
             VStack(spacing: 0) {
-                if !upcomingItems.isEmpty {
-                    HStack {
-                        Text("\(upcomingItems.count) upcoming")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color(hex: 0x9E9EAF))
-                        Spacer()
-                        Button(action: { showClearConfirm = true }) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "trash")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text("Clear Queue")
-                                    .font(.system(size: 12, weight: .bold))
-                            }
-                            .foregroundColor(Color(hex: 0xFF8A80))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.red.opacity(0.14))
-                            .clipShape(Capsule())
-                        }
+                HStack {
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Circle())
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    Spacer()
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
 
                 List {
-                    Section(header: Text("NOW PLAYING").font(.system(size: 11, weight: .bold)).foregroundColor(Color(hex: 0x38BDF8))) {
-                        HStack(spacing: 12) {
-                            AsyncImage(url: URL(string: nowPlayingItem.thumbnailUrl)) { img in
-                                img.resizable().aspectRatio(contentMode: .fill)
-                            } placeholder: {
-                                Rectangle().fill(Color.white.opacity(0.08))
+                    if !previousItems.isEmpty {
+                        Section(
+                            header: Text("Previous")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundColor(.white)
+                                .textCase(nil)
+                                .padding(.bottom, 4)
+                        ) {
+                            ForEach(Array(previousItems.enumerated()), id: \.offset) { _, song in
+                                queueTrackRow(song: song, isCurrent: false, isUpcoming: false)
+                                    .moveDisabled(true)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
                             }
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(nowPlayingItem.title)
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .lineLimit(1)
-                                Text(nowPlayingItem.artist.isEmpty ? nowPlayingItem.channelName : nowPlayingItem.artist)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: 0xAEB4C8))
-                                    .lineLimit(1)
-                            }
-                            Spacer()
-                            Text(isPlaying ? "Playing" : "Paused")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(Color(hex: 0x38BDF8))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color(hex: 0x38BDF8).opacity(0.16))
-                                .clipShape(Capsule())
                         }
-                        .listRowBackground(Color(hex: 0x1F2335))
                     }
 
-                    Section(header: Text("NEXT IN QUEUE").font(.system(size: 11, weight: .bold)).foregroundColor(Color(hex: 0x9E9EAF))) {
+                    Section(
+                        header: VStack(alignment: .leading, spacing: 2) {
+                            Text("Queue")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundColor(.white)
+                            Text("Playing from: \(playingFromText)")
+                                .font(.system(size: 13))
+                                .foregroundColor(Color.white.opacity(0.62))
+                        }
+                        .textCase(nil)
+                        .padding(.bottom, 6)
+                    ) {
+                        queueTrackRow(song: nowPlayingItem, isCurrent: true, isUpcoming: false)
+                            .moveDisabled(true)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
+
                         if upcomingItems.isEmpty {
                             VStack(spacing: 8) {
-                                Image(systemName: "list.bullet.below.rectangle")
+                                Image(systemName: "text.line.first.and.arrowtriangle.forward")
                                     .font(.system(size: 26))
-                                    .foregroundColor(Color(hex: 0x8E90A2))
+                                    .foregroundColor(Color.white.opacity(0.55))
                                 Text("Your queue is empty")
-                                    .font(.system(size: 15, weight: .semibold))
+                                    .font(.system(size: 16, weight: .semibold))
                                     .foregroundColor(.white)
-                                Text("Upcoming songs have been cleared. Your current track keeps playing.")
+                                Text("Upcoming songs have been cleared. Your current song keeps playing.")
                                     .font(.system(size: 12))
-                                    .foregroundColor(Color(hex: 0x8E90A2))
+                                    .foregroundColor(Color.white.opacity(0.6))
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 28)
+                            .moveDisabled(true)
                             .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         } else {
-                            ForEach(Array(upcomingItems.enumerated()), id: \.offset) { idx, song in
-                                HStack(spacing: 10) {
-                                    Text("\(idx + 1)")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundColor(Color(hex: 0x8E90A2))
-                                        .frame(width: 20)
-
-                                    AsyncImage(url: URL(string: song.thumbnailUrl)) { img in
-                                        img.resizable().aspectRatio(contentMode: .fill)
-                                    } placeholder: {
-                                        Rectangle().fill(Color.white.opacity(0.08))
-                                    }
-                                    .frame(width: 40, height: 40)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(song.title)
-                                            .font(.system(size: 14, weight: .medium))
-                                            .foregroundColor(.white)
-                                            .lineLimit(1)
-                                        Text(song.artist.isEmpty ? song.channelName : song.artist)
-                                            .font(.system(size: 12))
-                                            .foregroundColor(Color(hex: 0x8E90A2))
-                                            .lineLimit(1)
-                                    }
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        onTrackSelected(song)
-                                        onDismiss()
-                                    }
-
-                                    Spacer()
-
-                                    Button(action: { playbackService.removeFromQueue(id: song.id) }) {
-                                        Image(systemName: "xmark.circle.fill")
-                                            .font(.system(size: 16))
-                                            .foregroundColor(Color(hex: 0x8E90A2))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .listRowBackground(Color(hex: 0x161722))
+                            ForEach(Array(upcomingItems.enumerated()), id: \.offset) { _, song in
+                                queueTrackRow(song: song, isCurrent: false, isUpcoming: true)
+                                    .listRowBackground(Color.clear)
+                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 6, leading: 18, bottom: 6, trailing: 18))
                             }
                             .onMove { source, destination in
                                 for srcIdx in source {
@@ -975,34 +971,276 @@ private struct MusicQueueSheetView: View {
                             }
                         }
                     }
+
+                    Color.clear
+                        .frame(height: 118)
+                        .moveDisabled(true)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
-                .listStyle(.insetGrouped)
+                .listStyle(.plain)
                 .scrollContentBackground(.hidden)
                 .environment(\.editMode, .constant(upcomingItems.count > 1 ? .active : .inactive))
             }
-            .background(Color(hex: 0x12131F).ignoresSafeArea())
-            .navigationTitle("Playback Queue")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", action: onDismiss)
+
+            VStack(spacing: 10) {
+                if !upcomingItems.isEmpty {
+                    Button(action: { showClearConfirm = true }) {
+                        Text("CLEAR")
+                            .font(.system(size: 12, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 10)
+                            .background(Color.white.opacity(0.14))
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                    }
                 }
-            }
-            .alert("Clear all upcoming songs?", isPresented: $showClearConfirm) {
-                Button("Cancel", role: .cancel) {}
-                Button("Clear Queue", role: .destructive) {
-                    playbackService.clearUpcomingQueue()
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(nowPlayingItem.title)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        Text(nowPlayingItem.artist.isEmpty ? nowPlayingItem.channelName : nowPlayingItem.artist)
+                            .font(.system(size: 13))
+                            .foregroundColor(Color.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Button(action: onPlayPauseToggle) {
+                        ZStack {
+                            Circle()
+                                .fill(Color.white.opacity(0.16))
+                                .frame(width: 46, height: 46)
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                                )
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                    }
                 }
-            } message: {
-                Text("This clears upcoming queued songs without stopping your current song or affecting downloads and playlists.")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.35), Color.black.opacity(0.85)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear { waveActive = true }
+        .alert("Clear all upcoming songs?", isPresented: $showClearConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear Queue", role: .destructive) {
+                playbackService.clearUpcomingQueue()
+            }
+        } message: {
+            Text("This clears upcoming queued songs without stopping your current song or affecting downloads and playlists.")
+        }
+        .alert(
+            (unavailableAlbumTrack?.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame)
+                ? "Single Release Info"
+                : "Album information unavailable",
+            isPresented: $showUnavailableAlbumAlert
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            let t = unavailableAlbumTrack ?? currentTrack
+            let art = t.originalArtist.isEmpty ? (t.artist.isEmpty ? t.channelName : t.artist) : t.originalArtist
+            if t.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame {
+                Text("Track: \(t.title)\nArtist: \(art)\nRelease: Single (no separate multi-track album).")
+            } else {
+                Text("Album information is unavailable for \"\(t.title)\" by \(art).")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func queueTrackRow(song: VideoItem, isCurrent: Bool, isUpcoming: Bool) -> some View {
+        let artistName = song.artist.isEmpty ? song.channelName : song.artist
+        let subtitle = (!song.album.isEmpty && song.album.caseInsensitiveCompare("Unknown") != .orderedSame && song.album.caseInsensitiveCompare("Single") != .orderedSame)
+            ? "\(artistName) • \(song.album)"
+            : artistName
+        let isLiked = userData.isLiked(song.id)
+
+        HStack(spacing: 12) {
+            ZStack {
+                AsyncImage(url: URL(string: song.thumbnailUrl)) { img in
+                    img.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    Rectangle().fill(Color.white.opacity(0.08))
+                }
+                .frame(width: 50, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                if isCurrent {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color.black.opacity(0.42))
+                        .frame(width: 50, height: 50)
+                    HStack(alignment: .bottom, spacing: 3) {
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 3, height: isPlaying && waveActive ? 14 : 6)
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 3, height: isPlaying && waveActive ? 20 : 10)
+                        Capsule()
+                            .fill(Color.white)
+                            .frame(width: 3, height: isPlaying && waveActive ? 11 : 7)
+                    }
+                    .animation(
+                        isPlaying ? .easeInOut(duration: 0.45).repeatForever(autoreverses: true) : .default,
+                        value: waveActive
+                    )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(song.title)
+                    .font(.system(size: 15, weight: isCurrent ? .bold : .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundColor(Color.white.opacity(0.65))
+                    .lineLimit(1)
+
+                Text(isUltraHd ? "ULTRA HD" : "HD")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundColor(Color.white.opacity(0.75))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(Color.white.opacity(0.35), lineWidth: 1)
+                    )
+                    .padding(.top, 1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                onTrackSelected(song)
+                onDismiss()
+            }
+
+            Button(action: { userData.toggleLike(song) }) {
+                Image(systemName: isLiked ? "heart.fill" : "heart")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(isLiked ? Color(hex: 0x22D3EE) : Color.white.opacity(0.78))
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button(action: {
+                    onTrackSelected(song)
+                    onDismiss()
+                }) {
+                    Label("Play", systemImage: "play.fill")
+                }
+
+                Button(action: {
+                    playbackService.playNext(song)
+                }) {
+                    Label("Play Next", systemImage: "text.insert")
+                }
+
+                Button(action: {
+                    playbackService.playSimilarMusic(song)
+                }) {
+                    Label("Play Similar Music", systemImage: "dot.radiowaves.left.and.right")
+                }
+
+                Button(action: {
+                    userData.toggleLike(song)
+                }) {
+                    Label(isLiked ? "Unlike" : "Like", systemImage: isLiked ? "heart.fill" : "heart")
+                }
+
+                Button(action: {
+                    if !userData.isDownloaded(id: song.id) {
+                        userData.startDownload(video: song)
+                    }
+                }) {
+                    Label(userData.isDownloaded(id: song.id) ? "Downloaded" : "Download", systemImage: userData.isDownloaded(id: song.id) ? "checkmark.circle.fill" : "arrow.down.circle")
+                }
+
+                Button(action: {
+                    let artistLabel = song.artist.isEmpty ? song.channelName : song.artist
+                    let shareText = "Listen to \(song.title) by \(artistLabel) on AURALIX: https://youtu.be/\(song.id)"
+                    let av = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
+                    if let root = UIApplication.shared.connectedScenes
+                        .compactMap({ $0 as? UIWindowScene })
+                        .flatMap({ $0.windows })
+                        .first(where: { $0.isKeyWindow })?.rootViewController {
+                        root.present(av, animated: true)
+                    }
+                }) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+
+                Button(action: {
+                    Task {
+                        let resolved = await AlbumDataRepository.shared.resolveAlbumForTrack(song)
+                        await MainActor.run {
+                            if let alb = resolved {
+                                onAlbumClick(AlbumDataRepository.shared.toUserPlaylist(album: alb))
+                            } else {
+                                unavailableAlbumTrack = song
+                                showUnavailableAlbumAlert = true
+                            }
+                        }
+                    }
+                }) {
+                    Label("View Album", systemImage: "square.stack")
+                }
+
+                if isUpcoming {
+                    Button(role: .destructive, action: {
+                        playbackService.removeFromQueue(id: song.id)
+                    }) {
+                        Label("Remove from Queue", systemImage: "minus.circle")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color.white.opacity(0.75))
+                    .frame(width: 30, height: 34)
+            }
+            .buttonStyle(.plain)
+        }
+        .songContextMenu(
+            track: song,
+            queue: queue,
+            onPlay: { picked, _ in
+                onTrackSelected(picked)
+                onDismiss()
+            },
+            onAlbumClick: { playlist in
+                onAlbumClick(playlist)
+            }
+        )
     }
 }
 
 private struct MoreOptionsSheetView: View {
     let track: VideoItem
+    let playingFromText: String
     let eqSubtitle: String
     let qualitySubtitle: String
     let onViewAlbum: () -> Void
@@ -1013,56 +1251,47 @@ private struct MoreOptionsSheetView: View {
     private var albumSubtitle: String {
         let trimmed = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.caseInsensitiveCompare("Single") == .orderedSame {
-            return "Release • Single"
+            return "Single"
         }
         if !trimmed.isEmpty && trimmed.caseInsensitiveCompare("Unknown") != .orderedSame {
             return trimmed
         }
-        return "Open release & tracklist"
+        return ""
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 12) {
-                AsyncImage(url: URL(string: track.thumbnailUrl)) { img in
-                    img.resizable().aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    Rectangle().fill(Color.white.opacity(0.08))
-                }
-                .frame(width: 42, height: 42)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+        VStack(spacing: 0) {
+            Text("Playing from: \(playingFromText)")
+                .font(.system(size: 13))
+                .foregroundColor(Color.white.opacity(0.62))
+                .lineLimit(1)
+                .padding(.top, 14)
+                .padding(.bottom, 14)
+                .padding(.horizontal, 20)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(.white)
-                        .lineLimit(1)
-                    Text(track.artist.isEmpty ? track.channelName : track.artist)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: 0x9E9EAF))
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.1))
-                        .clipShape(Circle())
-                }
-            }
+            Divider().background(Color.white.opacity(0.10))
 
-            Divider().background(Color.white.opacity(0.1))
+            moreRow(icon: "opticaldisc", title: "View Album", subtitle: albumSubtitle, action: onViewAlbum)
+            Divider().background(Color.white.opacity(0.10)).padding(.horizontal, 20)
 
-            moreRow(icon: "square.stack", title: "View Album", subtitle: albumSubtitle, action: onViewAlbum)
             moreRow(icon: "slider.vertical.3", title: "Equalizer", subtitle: eqSubtitle, action: onEqualizer)
+            Divider().background(Color.white.opacity(0.10)).padding(.horizontal, 20)
+
             moreRow(icon: "waveform", title: "Audio Quality", subtitle: qualitySubtitle, action: onAudioQuality)
 
-            Spacer(minLength: 0)
+            Spacer(minLength: 12)
+
+            Button(action: onDismiss) {
+                Text("Dismiss")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+            .padding(.bottom, 10)
         }
-        .padding(20)
-        .background(Color(hex: 0x12131F).ignoresSafeArea())
+        .background(Color(hex: 0x16161C).ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 
     private func moreRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
@@ -1071,28 +1300,28 @@ private struct MoreOptionsSheetView: View {
                 Image(systemName: icon)
                     .font(.system(size: 18, weight: .medium))
                     .foregroundColor(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .frame(width: 24, height: 24)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 16, weight: .regular))
                         .foregroundColor(.white)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: 0x9E9EAF))
-                        .lineLimit(1)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundColor(Color.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color(hex: 0x8E90A2))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Color.white.opacity(0.75))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(Color.white.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
     }
 }
 

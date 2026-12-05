@@ -1098,15 +1098,44 @@ fun MusicPlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            Box(
+                modifier = Modifier
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (showInPlayerLyrics) Color(0xFF22D3EE).copy(alpha = 0.24f)
+                        else Color.White.copy(alpha = 0.14f)
+                    )
+                    .border(
+                        0.8.dp,
+                        if (showInPlayerLyrics) Color(0xFF22D3EE).copy(alpha = 0.6f)
+                        else Color.White.copy(alpha = 0.14f),
+                        RoundedCornerShape(16.dp)
+                    )
+                    .clickable { showInPlayerLyrics = !showInPlayerLyrics }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Lyrics",
+                    color = if (showInPlayerLyrics) Color(0xFF67E8F9) else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
             IconButton(
                 onClick = { showAddToPlaylistSheet = true },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
             ) {
                 Icon(
                     imageVector = Icons.Default.PlaylistAdd,
                     contentDescription = "Add to playlist",
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
@@ -1114,46 +1143,30 @@ fun MusicPlayerScreen(
                 onClick = {
                     com.videoguard.app.data.UserDataRepository.startDownload(context, track)
                 },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
             ) {
                 Icon(
                     imageVector = if (isTrackDownloaded) Icons.Filled.CheckCircle else Icons.Default.Download,
                     contentDescription = "Download Song",
-                    tint = if (isTrackDownloaded) YTMusicRedAccent else Color.White,
-                    modifier = Modifier.size(22.dp)
+                    tint = if (isTrackDownloaded) Color(0xFF22D3EE) else Color.White,
+                    modifier = Modifier.size(18.dp)
                 )
             }
 
-            // Music / Lyrics Toggle Button
-            IconButton(
-                onClick = {
-                    showInPlayerLyrics = !showInPlayerLyrics
-                },
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(if (showInPlayerLyrics) Color(0xFF1E3A5F) else Color.Transparent)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = "Lyrics view",
-                    tint = if (showInPlayerLyrics) Color(0xFF3EA6FF) else Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            // Like Button (Dislike / ThumbDown removed as requested!)
             IconButton(
                 onClick = {
                     com.videoguard.app.data.UserDataRepository.toggleLiked(track)
                     if (isDisliked) isDisliked = false
                 },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = if (isLiked) Icons.Filled.ThumbUp else Icons.Outlined.ThumbUp,
+                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = "Like",
-                    tint = if (isLiked) YTMusicRedAccent else Color.White,
+                    tint = if (isLiked) Color(0xFF22D3EE) else Color.White,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -1326,20 +1339,21 @@ fun MusicPlayerScreen(
                 )
             }
 
-            // Big Modern Play/Pause Button with subtle ring
+            // Sleek Frosted Glass Play/Pause Button (Amazon Music style)
             Box(
                 modifier = Modifier
                     .size(68.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(Color.White.copy(alpha = 0.22f))
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                     .clickable(onClick = onPlayPauseToggle),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.Black,
-                    modifier = Modifier.size(38.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(36.dp)
                 )
             }
 
@@ -1376,23 +1390,20 @@ fun MusicPlayerScreen(
             }
         } // End of Playback Controls Row
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Amazon Music-Inspired Horizontal Action Row: [ Share ] [ Cast ] [ Queue ] [ More ⋮ ]
+        // Amazon Music-Inspired Standalone Frosted Circular Action Buttons (NO outer box container)
+        val isCasting by com.videoguard.app.cast.CastManager.isConnected.collectAsState()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.White.copy(alpha = 0.07f))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(horizontal = 30.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceEvenly
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            AmazonActionRowButton(
+            AmazonCircleIconButton(
                 icon = Icons.Default.Share,
-                label = "Share",
+                contentDescription = "Share",
                 onClick = {
                     val artistLabel = track.artist.ifBlank { track.channelName }
                     val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -1404,29 +1415,26 @@ fun MusicPlayerScreen(
                         )
                     }
                     context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Song"))
-                },
-                modifier = Modifier.weight(1f)
+                }
             )
 
-            AmazonActionRowButton(
-                icon = Icons.Default.Cast,
-                label = "Cast",
-                onClick = { showCastSheet = true },
-                modifier = Modifier.weight(1f)
+            AmazonCircleIconButton(
+                icon = if (isCasting) Icons.Default.CastConnected else Icons.Default.Cast,
+                contentDescription = "Cast",
+                isActive = isCasting,
+                onClick = { showCastSheet = true }
             )
 
-            AmazonActionRowButton(
+            AmazonCircleIconButton(
                 icon = Icons.Default.QueueMusic,
-                label = "Queue",
-                onClick = { showQueueSheet = true },
-                modifier = Modifier.weight(1f)
+                contentDescription = "Queue",
+                onClick = { showQueueSheet = true }
             )
 
-            AmazonActionRowButton(
-                icon = Icons.Default.MoreVert,
-                label = "More",
-                onClick = { showMoreOptionsSheet = true },
-                modifier = Modifier.weight(1f)
+            AmazonCircleIconButton(
+                icon = Icons.Default.MoreHoriz,
+                contentDescription = "More",
+                onClick = { showMoreOptionsSheet = true }
             )
         }
 
@@ -1477,7 +1485,10 @@ fun MusicPlayerScreen(
         com.videoguard.app.ui.components.QueueBottomSheet(
             currentTrack = track,
             isPlaying = isPlaying,
+            onPlayPauseToggle = onPlayPauseToggle,
             onTrackSelected = onTrackSelected,
+            onAlbumClick = onAlbumClick,
+            onAddToPlaylist = { showAddToPlaylistSheet = true },
             onDismiss = { showQueueSheet = false }
         )
     }
@@ -1497,53 +1508,26 @@ fun MusicPlayerScreen(
         }
         ModalBottomSheet(
             onDismissRequest = { showMoreOptionsSheet = false },
-            containerColor = Color(0xF512131F),
-            dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+            containerColor = Color(0xF5191A20),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(bottom = 18.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AsyncImage(
-                        model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist.ifBlank { track.channelName },
-                            color = Color(0xFF9E9EAF),
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                HorizontalDivider(
-                    color = Color.White.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(vertical = 4.dp)
+                Text(
+                    text = "Playing from: ${track.artist.ifBlank { track.channelName }}",
+                    color = Color(0xFFA2A6B2),
+                    fontSize = 12.5.sp,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
                 MoreOptionSheetRow(
                     icon = Icons.Default.Album,
@@ -1569,15 +1553,19 @@ fun MusicPlayerScreen(
                     }
                 )
 
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+
                 MoreOptionSheetRow(
                     icon = Icons.Default.GraphicEq,
                     title = "Equalizer",
-                    subtitle = if (isEqActive) "Active: $activeEqPreset" else "Presets, 5-band EQ & Bass Boost",
+                    subtitle = if (isEqActive) "Active: $activeEqPreset" else "Presets, 10-band EQ & Reverb",
                     onClick = {
                         showMoreOptionsSheet = false
                         showEqualizerSheet = true
                     }
                 )
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
 
                 MoreOptionSheetRow(
                     icon = Icons.Default.HighQuality,
@@ -1588,6 +1576,22 @@ fun MusicPlayerScreen(
                         showAudioQualitySheet = true
                     }
                 )
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                TextButton(
+                    onClick = { showMoreOptionsSheet = false },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text(
+                        text = "Dismiss",
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
         }
     }
@@ -1804,33 +1808,33 @@ fun MusicPlayerScreen(
 
 
 @Composable
-private fun AmazonActionRowButton(
+private fun AmazonCircleIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    contentDescription: String,
+    isActive: Boolean = false,
+    onClick: () -> Unit
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(
+                if (isActive) Color(0xFF22D3EE).copy(alpha = 0.24f)
+                else Color.White.copy(alpha = 0.14f)
+            )
+            .border(
+                width = 0.8.dp,
+                color = if (isActive) Color(0xFF22D3EE).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.16f),
+                shape = CircleShape
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
-            tint = Color.White,
+            contentDescription = contentDescription,
+            tint = if (isActive) Color(0xFF67E8F9) else Color.White,
             modifier = Modifier.size(21.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            color = Color(0xFFD6D8E4),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1
         )
     }
 }
@@ -1845,40 +1849,30 @@ private fun MoreOptionSheetRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 14.dp),
+            .padding(horizontal = 4.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color.White.copy(alpha = 0.09f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = Color.White,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = Color.White,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium
             )
             if (subtitle.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(1.dp))
                 Text(
                     text = subtitle,
-                    color = Color(0xFF9E9EAF),
-                    fontSize = 12.sp,
+                    color = Color(0xFF9EA3B0),
+                    fontSize = 11.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1887,7 +1881,7 @@ private fun MoreOptionSheetRow(
         Icon(
             imageVector = Icons.Default.ChevronRight,
             contentDescription = null,
-            tint = Color(0xFF8E90A2),
+            tint = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.size(20.dp)
         )
     }

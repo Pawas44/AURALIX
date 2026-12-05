@@ -48,6 +48,7 @@ fun SongContextMenuSheet(
     onPlay: ((VideoItem, List<VideoItem>) -> Unit)? = null,
     onAlbumClick: ((UserPlaylist) -> Unit)? = null,
     onAddToPlaylist: ((VideoItem) -> Unit)? = null,
+    onRemoveFromQueue: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -258,6 +259,20 @@ fun SongContextMenuSheet(
                     }
                 }
             )
+
+            if (onRemoveFromQueue != null) {
+                ContextActionRow(
+                    icon = Icons.Default.Close,
+                    tint = Color(0xFFFF8A80),
+                    title = "Remove from Queue",
+                    subtitle = "Remove this song from upcoming queue",
+                    onClick = {
+                        onRemoveFromQueue()
+                        Toast.makeText(context, "Removed '${track.title}' from queue", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }
+                )
+            }
 
             if (onAddToPlaylist != null) {
                 ContextActionRow(
