@@ -13,7 +13,7 @@ struct PlayerBottomSheet: View {
     @State private var showSleepTimerPicker = false
     @State private var showEqualizerPicker = false
     @State private var showStatsAlert = false
-    @State private var selectedEqualizerProfile = "Flat (Default)"
+    @AppStorage("auralix_eq_profile") private var selectedEqualizerProfile = "Flat (Default)"
 
     private let equalizerProfiles = ["Flat (Default)", "Bass Boost", "Vocal Clarity", "Acoustic", "Electronic / Dance", "Rock / Punchy"]
     private let qualities = ["Auto (1080p)", "1080p HD", "720p HD", "480p", "360p"]
@@ -120,7 +120,7 @@ struct PlayerBottomSheet: View {
                         SettingsActionRow(
                             icon: "slider.vertical.3",
                             title: "Equalizer & Sound Profile",
-                            subtitle: "Bass Boost, Vocal Clarity & Studio"
+                            subtitle: selectedEqualizerProfile
                         ) { showEqualizerPicker = true }
 
                         SettingsActionRow(

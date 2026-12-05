@@ -69,6 +69,7 @@ class MediaPlaybackService: ObservableObject {
     // Personalized Radio & Continuous Up Next trackers
     @Published var isLoadingUpNext: Bool = false
     private var isPersonalizedRadioMode: Bool = false
+    private var isQueueClearedByUser: Bool = false
     private var recentPlayedTrackIds: [String] = []
     private var sessionBlockedIds: Set<String> = []
     private var sessionBlockedKeys: Set<String> = []
@@ -306,6 +307,7 @@ class MediaPlaybackService: ObservableObject {
 
             if !isDownloaded {
                 if !queue.isEmpty {
+                    self.isQueueClearedByUser = false
                     if !preserveQueueMode {
                         // Single-track queues represent standalone plays (build personalized taste queue);
                         // multi-track queues represent explicit Playlists, Albums, or Mixtapes.
@@ -314,6 +316,7 @@ class MediaPlaybackService: ObservableObject {
                     self.playbackQueue = queue
                     self.replenishQueueIfNeeded(for: track)
                 } else if !self.playbackQueue.contains(where: { $0.id == track.id }) {
+                    self.isQueueClearedByUser = false
                     if !preserveQueueMode {
                         self.isPersonalizedRadioMode = true
                     }
@@ -324,6 +327,7 @@ class MediaPlaybackService: ObservableObject {
                 }
             } else {
                 if !queue.isEmpty {
+                    self.isQueueClearedByUser = false
                     if !preserveQueueMode {
                         self.isPersonalizedRadioMode = (queue.count <= 1)
                     }
@@ -391,7 +395,7 @@ class MediaPlaybackService: ObservableObject {
                 if next >= self.durationSeconds && self.durationSeconds > 0 {
                     if self.isLoopEnabled {
                         self.seekTo(seconds: 0)
-                    } else if self.isAutoplayEnabled {
+                    } else if self.isAutoplayEnabled && !self.isQueueClearedByUser {
                         self.nextTrack()
                     } else {
                         self.pause()
@@ -414,7 +418,49 @@ class MediaPlaybackService: ObservableObject {
     func setQueue(_ queue: [VideoItem]) {
         guard !queue.isEmpty else { return }
         DispatchQueue.main.async {
+            if queue.count > 1 {
+                self.isQueueClearedByUser = false
+            }
             self.playbackQueue = queue
+        }
+    }
+
+    func removeFromQueue(id trackId: String) {
+        DispatchQueue.main.async {
+            let activeId = self.currentTrack?.id
+            if trackId == activeId, let firstIdx = self.playbackQueue.firstIndex(where: { $0.id == activeId }) {
+                var filtered: [VideoItem] = []
+                for (i, item) in self.playbackQueue.enumerated() {
+                    if item.id != trackId || i == firstIdx {
+                        filtered.append(item)
+                    }
+                }
+                self.playbackQueue = filtered
+            } else {
+                self.playbackQueue.removeAll { $0.id == trackId }
+            }
+        }
+    }
+
+    func moveQueueItem(fromIndex: Int, toIndex: Int) {
+        DispatchQueue.main.async {
+            guard self.playbackQueue.indices.contains(fromIndex),
+                  self.playbackQueue.indices.contains(toIndex),
+                  fromIndex != toIndex else { return }
+            let item = self.playbackQueue.remove(at: fromIndex)
+            self.playbackQueue.insert(item, at: toIndex)
+        }
+    }
+
+    func clearUpcomingQueue() {
+        DispatchQueue.main.async {
+            self.isQueueClearedByUser = true
+            self.isPersonalizedRadioMode = false
+            if let current = self.currentTrack {
+                self.playbackQueue = [current]
+            } else {
+                self.playbackQueue = []
+            }
         }
     }
 
@@ -586,7 +632,7 @@ class MediaPlaybackService: ObservableObject {
     }
 
     func replenishQueueIfNeeded(for track: VideoItem) {
-        guard isAutoplayEnabled, !isFetchingSimilar, !isOfflineModeActive else { return }
+        guard !isQueueClearedByUser, isAutoplayEnabled, !isFetchingSimilar, !isOfflineModeActive else { return }
         let queue = playbackQueue
         guard let idx = queue.firstIndex(where: { $0.id == track.id }) else { return }
         let shouldReplenish: Bool
@@ -810,8 +856,11 @@ class MediaPlaybackService: ObservableObject {
             return
         }
 
-        let queue = playbackQueue.isEmpty ? VideoRepository.sampleVideos : playbackQueue
-        guard !queue.isEmpty else { return }
+        let queue = playbackQueue.isEmpty ? (isQueueClearedByUser ? [] : VideoRepository.sampleVideos) : playbackQueue
+        guard !queue.isEmpty else {
+            pause()
+            return
+        }
         if isShuffled && queue.count > 1 {
             let candidates = queue.filter { $0.id != current.id }
             if let randomTrack = candidates.randomElement() {
@@ -827,8 +876,9 @@ class MediaPlaybackService: ObservableObject {
             replenishQueueIfNeeded(for: nextItem)
         } else {
             // Reached end of playlist / album / radio queue
-            if isAutoplayEnabled {
+            if isAutoplayEnabled && !isQueueClearedByUser {
                 checkAndFetchSimilarTracks(for: current) { updatedQueue in
+                    guard !self.isQueueClearedByUser else { return }
                     let newIdx = updatedQueue.firstIndex(where: { $0.id == current.id }) ?? -1
                     if newIdx >= 0 && newIdx < updatedQueue.count - 1 {
                         self.playTrack(updatedQueue[newIdx + 1], queue: updatedQueue, preserveQueueMode: true)

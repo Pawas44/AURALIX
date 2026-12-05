@@ -167,6 +167,7 @@ fun MainScreen() {
     // Channel page & Playlist page navigation states
     var activeChannelVideo by remember { mutableStateOf<VideoItem?>(null) }
     var activePlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
+    var reopenPlayerOnAlbumBack by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
 
     // 1-Click incoming shared playlist handler
@@ -206,6 +207,10 @@ fun MainScreen() {
             isPlayerExpanded = false
         } else if (activePlaylist != null) {
             activePlaylist = null
+            if (reopenPlayerOnAlbumBack) {
+                reopenPlayerOnAlbumBack = false
+                isPlayerExpanded = true
+            }
         } else if (activeChannelVideo != null) {
             activeChannelVideo = null
         } else if (isSearchActive) {
@@ -426,9 +431,16 @@ fun MainScreen() {
                         PlaylistDetailScreen(
                             playlistId = activePlaylist!!.id,
                             initialPlaylist = activePlaylist,
-                            onBack = { activePlaylist = null },
+                            onBack = {
+                                activePlaylist = null
+                                if (reopenPlayerOnAlbumBack) {
+                                    reopenPlayerOnAlbumBack = false
+                                    isPlayerExpanded = true
+                                }
+                            },
                             onVideoSelected = { video, queue ->
                                 try {
+                                    reopenPlayerOnAlbumBack = false
                                     PlaybackController.playTrack(video, queue)
                                     isPlayerExpanded = true
                                 } catch (e: Exception) {
@@ -773,6 +785,11 @@ fun MainScreen() {
                             onSwipeDownRelease = onSwipeDownRelease,
                             onChannelClick = { chVideo ->
                                 activeChannelVideo = chVideo
+                                isPlayerExpanded = false
+                            },
+                            onAlbumClick = { albumPlaylist ->
+                                activePlaylist = albumPlaylist
+                                reopenPlayerOnAlbumBack = true
                                 isPlayerExpanded = false
                             },
                             modifier = Modifier.fillMaxSize()

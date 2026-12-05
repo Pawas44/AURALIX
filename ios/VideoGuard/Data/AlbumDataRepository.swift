@@ -420,4 +420,101 @@ final class AlbumDataRepository {
             customCoverUrl: resolvedCover.isEmpty ? album.coverUrl : resolvedCover
         )
     }
+
+    func resolveAlbumForTrack(_ track: VideoItem) async -> AlbumItem? {
+        let cleanTitle = (track.originalTitle.isEmpty ? track.title : track.originalTitle)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawArtist = (track.originalArtist.isEmpty ? (track.artist.isEmpty ? track.channelName : track.artist) : track.originalArtist)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let primaryArtist = rawArtist.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? rawArtist
+        let rawAlbum = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let hasNamedAlbum = !rawAlbum.isEmpty &&
+            rawAlbum.caseInsensitiveCompare("Single") != .orderedSame &&
+            rawAlbum.caseInsensitiveCompare("Unknown") != .orderedSame &&
+            rawAlbum.caseInsensitiveCompare("Unknown Album") != .orderedSame &&
+            rawAlbum.caseInsensitiveCompare("YouTube Music") != .orderedSame
+
+        func normalizeKey(_ s: String) -> String {
+            return SongTitleNormalizer.cleanPunctuation(
+                s.lowercased()
+                    .replacingOccurrences(of: #"\([^)]*\)"#, with: "", options: .regularExpression)
+                    .replacingOccurrences(of: #"\[[^\]]*\]"#, with: "", options: .regularExpression)
+            ).replacingOccurrences(of: " ", with: "")
+        }
+
+        let targetTitleKey = normalizeKey(cleanTitle)
+        let localAlbums = getAllAlbums()
+
+        if let localByTrack = localAlbums.first(where: { $0.tracks.contains(where: { $0.id == track.id }) }) {
+            let tracks = localByTrack.tracks.isEmpty ? await getOrFetchAlbumTracks(album: localByTrack) : localByTrack.tracks
+            var enriched = localByTrack
+            enriched.tracks = tracks
+            enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
+            return enriched
+        }
+
+        if hasNamedAlbum {
+            let albumKey = normalizeKey(rawAlbum)
+            if let localByName = localAlbums.first(where: {
+                normalizeKey($0.title) == albumKey ||
+                ($0.title.caseInsensitiveCompare(rawAlbum) == .orderedSame &&
+                 (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist)))
+            }) {
+                let tracks = localByName.tracks.isEmpty ? await getOrFetchAlbumTracks(album: localByName) : localByName.tracks
+                var enriched = localByName
+                enriched.tracks = tracks
+                enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
+                return enriched
+            }
+
+            let namedQuery = [rawAlbum, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+            var remoteNamed = await searchAlbums(query: namedQuery)
+            if remoteNamed.isEmpty {
+                remoteNamed = await searchAlbums(query: rawAlbum)
+            }
+            if let matched = remoteNamed.first(where: {
+                normalizeKey($0.title) == albumKey &&
+                (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist))
+            }) ?? remoteNamed.first(where: {
+                $0.title.localizedCaseInsensitiveContains(rawAlbum) || rawAlbum.localizedCaseInsensitiveContains($0.title)
+            }) {
+                let tracks = await getOrFetchAlbumTracks(album: matched)
+                var enriched = matched
+                enriched.tracks = tracks
+                if tracks.count > 0 { enriched.trackCount = tracks.count }
+                return enriched
+            }
+        }
+
+        let query = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        guard !query.isEmpty else { return nil }
+
+        let candidates = await searchAlbums(query: query)
+            .sorted { ($0.releaseType.caseInsensitiveCompare("Single") == .orderedSame ? 1 : 0) < ($1.releaseType.caseInsensitiveCompare("Single") == .orderedSame ? 1 : 0) }
+
+        for cand in candidates.prefix(3) {
+            if !primaryArtist.isEmpty && !cand.artist.isEmpty &&
+                !cand.artist.localizedCaseInsensitiveContains(primaryArtist) &&
+                !rawArtist.localizedCaseInsensitiveContains(cand.artist) {
+                continue
+            }
+            let tracks = await getOrFetchAlbumTracks(album: cand)
+            let containsTrack = tracks.contains(where: {
+                $0.id == track.id || (!targetTitleKey.isEmpty && normalizeKey($0.title) == targetTitleKey)
+            })
+            let isExplicitSingle = cand.releaseType.caseInsensitiveCompare("Single") == .orderedSame &&
+                !targetTitleKey.isEmpty &&
+                normalizeKey(cand.title) == targetTitleKey
+
+            if containsTrack || isExplicitSingle {
+                var enriched = cand
+                enriched.tracks = tracks.isEmpty ? [track] : tracks
+                enriched.trackCount = enriched.tracks.count
+                return enriched
+            }
+        }
+
+        return nil
+    }
 }

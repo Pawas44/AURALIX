@@ -84,6 +84,7 @@ object PlaybackController {
     private val _isReplenishingQueueState = MutableStateFlow(false)
     val isReplenishingQueueState: StateFlow<Boolean> = _isReplenishingQueueState.asStateFlow()
     private var isPersonalizedRadioMode = false
+    private var isQueueClearedByUser = false
 
     // Offline native playback support
     private var offlineTickerJob: kotlinx.coroutines.Job? = null
@@ -636,6 +637,7 @@ object PlaybackController {
             }
 
             if (queue.isNotEmpty()) {
+                isQueueClearedByUser = false
                 if (!preserveQueueMode) {
                     // Single-track queues represent standalone song plays (generate personalized taste radio);
                     // multi-track queues represent explicit Playlists, Albums, or Mixtapes.
@@ -909,8 +911,87 @@ object PlaybackController {
 
     fun setQueue(queue: List<VideoItem>) {
         if (queue.isNotEmpty()) {
+            if (queue.size > 1) {
+                isQueueClearedByUser = false
+            }
             _playbackQueue.value = queue
         }
+    }
+
+    /**
+     * Removes an upcoming song from the active queue without stopping or restarting the active track.
+     */
+    fun removeFromQueue(trackId: String) {
+        val activeId = _currentTrack.value?.id
+        val currentQ = _playbackQueue.value.toMutableList()
+        val removed = if (trackId == activeId) {
+            // Preserve the currently playing instance if duplicate entries existed
+            val activeIdx = currentQ.indexOfFirst { it.id == activeId }
+            var changed = false
+            for (i in currentQ.lastIndex downTo 0) {
+                if (currentQ[i].id == trackId && i != activeIdx) {
+                    currentQ.removeAt(i)
+                    changed = true
+                }
+            }
+            changed
+        } else {
+            currentQ.removeAll { it.id == trackId }
+        }
+        if (removed) {
+            _playbackQueue.value = currentQ
+            if (unShuffledQueue.isNotEmpty()) {
+                val unQ = unShuffledQueue.toMutableList()
+                if (trackId == activeId) {
+                    val activeIdx = unQ.indexOfFirst { it.id == activeId }
+                    for (i in unQ.lastIndex downTo 0) {
+                        if (unQ[i].id == trackId && i != activeIdx) unQ.removeAt(i)
+                    }
+                } else {
+                    unQ.removeAll { it.id == trackId }
+                }
+                unShuffledQueue = unQ
+            }
+        }
+    }
+
+    /**
+     * Reorders an item inside the active playback queue.
+     */
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val currentQ = _playbackQueue.value.toMutableList()
+        if (fromIndex !in currentQ.indices || toIndex !in currentQ.indices || fromIndex == toIndex) return
+        val moved = currentQ.removeAt(fromIndex)
+        currentQ.add(toIndex, moved)
+        _playbackQueue.value = currentQ
+        if (unShuffledQueue.isNotEmpty()) {
+            val fromId = moved.id
+            val unQ = unShuffledQueue.toMutableList()
+            val uFrom = unQ.indexOfFirst { it.id == fromId }
+            if (uFrom in unQ.indices) {
+                val targetNeighborId = currentQ.getOrNull(toIndex + 1)?.id
+                val uItem = unQ.removeAt(uFrom)
+                val uTarget = if (targetNeighborId != null) {
+                    unQ.indexOfFirst { it.id == targetNeighborId }.takeIf { it >= 0 } ?: unQ.size
+                } else {
+                    unQ.size
+                }
+                unQ.add(uTarget.coerceIn(0, unQ.size), uItem)
+                unShuffledQueue = unQ
+            }
+        }
+    }
+
+    /**
+     * Clears all upcoming songs from the active queue while keeping the current song playing.
+     * Prevents automatic replenishment or advancing into unqueued songs after the current song ends.
+     */
+    fun clearUpcomingQueue() {
+        isQueueClearedByUser = true
+        isPersonalizedRadioMode = false
+        val current = _currentTrack.value
+        _playbackQueue.value = if (current != null) listOf(current) else emptyList()
+        unShuffledQueue = emptyList()
     }
 
     fun setPlayingState(playing: Boolean) {
@@ -1115,7 +1196,7 @@ object PlaybackController {
      *   a personalized Up Next queue tailored to what type of music the user listens to + the current song's vibe.
      */
     fun replenishQueueIfNeeded(currentTrack: VideoItem) {
-        if (!_isAutoplayEnabled.value) return
+        if (isQueueClearedByUser || !_isAutoplayEnabled.value) return
         if (isReplenishingQueue) return
         val currentQueue = _playbackQueue.value
         val idx = currentQueue.indexOfFirst { it.id == currentTrack.id }
@@ -1381,20 +1462,23 @@ object PlaybackController {
         markTrackPlayed(current.id)
 
         val queue = _playbackQueue.value.ifEmpty {
-            if (isOfflineModeActive) com.videoguard.app.data.UserDataRepository.offlineTracks.value else VideoRepository.getMusicTracks()
+            if (isQueueClearedByUser) emptyList()
+            else if (isOfflineModeActive) com.videoguard.app.data.UserDataRepository.offlineTracks.value
+            else VideoRepository.getMusicTracks()
         }
         val idx = queue.indexOfFirst { it.id == current.id }
 
         if (idx in 0 until queue.lastIndex) {
             val nextTrack = queue[idx + 1]
             playTrack(nextTrack, emptyList())
-            if (idx + 1 == queue.lastIndex && _isAutoplayEnabled.value) {
+            if (idx + 1 == queue.lastIndex && _isAutoplayEnabled.value && !isQueueClearedByUser) {
                 replenishQueueIfNeeded(nextTrack)
             }
         } else {
             // Reached the end of playlist queue!
-            if (_isAutoplayEnabled.value) {
+            if (_isAutoplayEnabled.value && !isQueueClearedByUser) {
                 triggerQueueReplenishment(current) { updatedQueue ->
+                    if (isQueueClearedByUser) return@triggerQueueReplenishment
                     val newIdx = updatedQueue.indexOfFirst { it.id == current.id }
                     if (newIdx in 0 until updatedQueue.lastIndex) {
                         playTrack(updatedQueue[newIdx + 1], emptyList())
@@ -1404,7 +1488,7 @@ object PlaybackController {
                     }
                 }
             } else {
-                _isPlaying.value = false
+                pause(fromUser = false)
             }
         }
     }

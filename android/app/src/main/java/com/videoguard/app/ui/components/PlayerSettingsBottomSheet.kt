@@ -645,6 +645,195 @@ fun PlayerSettingsBottomSheet(
     }
 }
 
+/**
+ * Focused Audio Quality modal reusing the app's existing AppSettingsRepository
+ * and PlaybackController audio/streaming/download quality settings without duplication.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AudioQualityBottomSheet(onDismiss: () -> Unit) {
+    val streamingQuality by AppSettingsRepository.streamingQuality.collectAsState()
+    val downloadQuality by AppSettingsRepository.downloadQuality.collectAsState()
+    val volumeLeveling by AppSettingsRepository.volumeLeveling.collectAsState()
+    val currentQuality by PlaybackController.playbackQuality.collectAsState()
+    var showVideoResolutionDialog by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xF212131F),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 32.dp)
+                .verticalScroll(rememberScrollState())
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.HighQuality,
+                        contentDescription = null,
+                        tint = Color(0xFF38BDF8),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "Audio Quality",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFF262838), thickness = 0.8.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsSectionHeader("Streaming")
+            SettingsSegmentedCard(
+                icon = Icons.Default.Wifi,
+                title = "Streaming quality",
+                subtitle = when (streamingQuality.lowercase()) {
+                    "low" -> "128 kbps • Data saver"
+                    "medium" -> "192 kbps • Balanced quality"
+                    "high" -> "256 kbps • Crisp AAC / Opus"
+                    else -> "320 kbps+ • Highest fidelity available"
+                },
+                options = listOf("Low", "Medium", "High", "Lossless"),
+                selectedOption = streamingQuality,
+                onOptionSelected = { selected ->
+                    AppSettingsRepository.setStreamingQuality(selected)
+                    val mappedRes = when (selected.lowercase()) {
+                        "low" -> "360p"
+                        "medium" -> "480p"
+                        "high" -> "720p"
+                        else -> "Auto (1080p)"
+                    }
+                    AppSettingsRepository.setVideoResolutionQuality(mappedRes)
+                }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsSectionHeader("Downloads")
+            SettingsSegmentedCard(
+                icon = Icons.Default.Download,
+                title = "Download quality",
+                subtitle = when (downloadQuality.lowercase()) {
+                    "low" -> "128 kbps • Fast download & saves storage"
+                    "medium" -> "192 kbps • Balanced quality"
+                    else -> "320 kbps • Studio lossless audio"
+                },
+                options = listOf("Low", "Medium", "High"),
+                selectedOption = downloadQuality,
+                onOptionSelected = { AppSettingsRepository.setDownloadQuality(it) }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsSectionHeader("Loudness")
+            SettingsSegmentedCard(
+                icon = Icons.Default.VolumeUp,
+                title = "Volume leveling",
+                subtitle = "Bring every song to a similar loudness",
+                options = listOf("Off", "Quiet", "Normal", "Loud"),
+                selectedOption = volumeLeveling,
+                onOptionSelected = { AppSettingsRepository.setVolumeLeveling(it) }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            SettingsSectionHeader("Stream Format")
+            SettingsGroupCard {
+                SettingsRow(
+                    icon = Icons.Default.GraphicEq,
+                    title = "Source stream quality",
+                    subtitle = "$currentQuality • Applied directly to active playback",
+                    onClick = { showVideoResolutionDialog = true }
+                )
+            }
+        }
+    }
+
+    if (showVideoResolutionDialog) {
+        val qualities = listOf(
+            "Auto (1080p)" to "Auto (Best available)",
+            "1080p" to "1080p Full HD",
+            "720p" to "720p HD",
+            "480p" to "480p Standard",
+            "360p" to "360p Data Saver"
+        )
+        AlertDialog(
+            onDismissRequest = { showVideoResolutionDialog = false },
+            title = {
+                Text(
+                    text = "Source Stream Quality",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column {
+                    qualities.forEach { (qKey, qLabel) ->
+                        val isSelected = currentQuality == qKey || (qKey.startsWith("Auto") && currentQuality.startsWith("Auto"))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    AppSettingsRepository.setVideoResolutionQuality(qKey)
+                                    showVideoResolutionDialog = false
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = qLabel,
+                                color = if (isSelected) Color(0xFF38BDF8) else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showVideoResolutionDialog = false }) {
+                    Text("Close", color = Color(0xFFAAAAAA))
+                }
+            },
+            containerColor = Color(0xFF1E212B),
+            shape = RoundedCornerShape(18.dp)
+        )
+    }
+}
+
 @Composable
 private fun SettingsSectionHeader(title: String) {
     Text(

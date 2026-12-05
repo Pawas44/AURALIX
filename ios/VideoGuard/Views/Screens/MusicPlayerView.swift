@@ -1,10 +1,6 @@
+import AVFoundation
+import AVKit
 import SwiftUI
-
-enum MusicSheetTab: String, CaseIterable {
-    case upNext = "UP NEXT"
-    case lyrics = "LYRICS"
-    case related = "RELATED"
-}
 
 struct MusicPlayerView: View {
     let track: VideoItem
@@ -17,13 +13,13 @@ struct MusicPlayerView: View {
     let isBackgroundPlay: Bool
     let onToggleBackgroundPlay: () -> Void
     let onSwitchToVideoMode: () -> Void
+    var onAlbumClick: ((UserPlaylist) -> Void)? = nil
 
     @ObservedObject var playbackService = MediaPlaybackService.shared
     @ObservedObject var userData = UserDataRepository.shared
     @ObservedObject var jamEngine = ListenTogetherEngine.shared
 
-    @State private var activeTab: MusicSheetTab = .upNext
-    @State private var isSheetExpanded = false
+    @State private var showInPlayerLyrics = false
     @State private var isUserScrubbing = false
     @State private var scrubPosition: Double = 0
     enum ActiveMusicPlayerSheet: String, Identifiable {
@@ -31,15 +27,21 @@ struct MusicPlayerView: View {
         case addToPlaylist
         case jam
         case fixLyrics
+        case queue
+        case moreOptions
+        case audioQuality
+        case equalizer
+        case cast
 
         var id: String { rawValue }
     }
 
     @State private var activeSheet: ActiveMusicPlayerSheet? = nil
+    @State private var isResolvingAlbum = false
+    @State private var unavailableAlbumTrack: VideoItem? = nil
+    @State private var showUnavailableAlbumAlert = false
     @State private var isDownloaded = false
     @State private var downloadToastText: String? = nil
-    @State private var dynamicRelated: [VideoItem] = []
-    @State private var isLoadingRelated = false
     @State private var lyricsResult: LyricsResult? = nil
     @State private var isLoadingLyrics = false
     @State private var customLyricsQuery = ""
@@ -47,20 +49,7 @@ struct MusicPlayerView: View {
     @State private var customLyricsResults: [LyricsSearchResultItem] = []
     @State private var wavePhase = false
     @State private var dragOffset: CGFloat = 0
-
-    private var queueTracks: [VideoItem] {
-        let queue = playbackService.playbackQueue
-        if queue.count > 1 {
-            if let idx = queue.firstIndex(where: { $0.id == track.id }) {
-                return Array(queue.dropFirst(idx + 1))
-            }
-            return queue.filter { $0.id != track.id }
-        } else if !dynamicRelated.isEmpty {
-            return dynamicRelated
-        } else {
-            return []
-        }
-    }
+    @AppStorage("auralix_eq_profile") private var selectedEqProfile = "Flat (Default)"
 
     var body: some View {
         GeometryReader { geo in
@@ -88,34 +77,122 @@ struct MusicPlayerView: View {
 
                     Spacer(minLength: 6)
 
-                    // Square Artwork + High Quality Audio Visualizer
+                    // Square Artwork OR Synced Lyrics View + Audio Visualizer
                     VStack(spacing: 12) {
-                        AsyncImage(url: URL(string: track.thumbnailUrl)) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                            case .failure:
-                                ZStack {
-                                    Rectangle().fill(AppTheme.ytMusicCardBg)
-                                    Image(systemName: "music.note")
-                                        .font(.system(size: 40))
-                                        .foregroundColor(.white.opacity(0.35))
+                        if showInPlayerLyrics {
+                            VStack(spacing: 8) {
+                                HStack {
+                                    Text("LYRICS")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .tracking(1.0)
+                                        .foregroundColor(Color(hex: 0x3EA6FF))
+                                    Spacer()
+                                    Button(action: {
+                                        let cleanT = SongMetadataExtractor.extract(
+                                            title: track.title,
+                                            rawArtist: track.artist,
+                                            channelName: track.channelName
+                                        )
+                                        customLyricsQuery = [cleanT.songTitle, cleanT.primaryArtist]
+                                            .filter { !$0.isEmpty }
+                                            .joined(separator: " ")
+                                        activeSheet = .fixLyrics
+                                        Task {
+                                            isSearchingCustomLyrics = true
+                                            customLyricsResults = await LyricsEngine.shared.searchAlternativeLyrics(query: customLyricsQuery)
+                                            isSearchingCustomLyrics = false
+                                        }
+                                    }) {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "magnifyingglass")
+                                                .font(.system(size: 11, weight: .bold))
+                                            Text("Fix Lyrics")
+                                                .font(.system(size: 11, weight: .bold))
+                                        }
+                                        .foregroundColor(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.white.opacity(0.12))
+                                        .clipShape(Capsule())
+                                    }
+                                    Button(action: { showInPlayerLyrics = false }) {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .frame(width: 26, height: 26)
+                                            .background(Color.white.opacity(0.12))
+                                            .clipShape(Circle())
+                                    }
                                 }
-                            case .empty:
-                                Rectangle().fill(AppTheme.ytMusicCardBg)
-                            @unknown default:
-                                Rectangle().fill(AppTheme.ytMusicCardBg)
+                                .padding(.horizontal, 14)
+                                .padding(.top, 12)
+
+                                if isLoadingLyrics {
+                                    Spacer()
+                                    ProgressView()
+                                        .tint(AppTheme.ytMusicRedAccent)
+                                    Spacer()
+                                } else if let lyrics = lyricsResult, !lyrics.lines.isEmpty {
+                                    SyncedLyricsView(
+                                        lyrics: lyrics,
+                                        currentTimeSeconds: playbackService.currentTimeSeconds,
+                                        isUserScrubbing: isUserScrubbing,
+                                        scrubPosition: scrubPosition,
+                                        onSeek: { targetSec in
+                                            playbackService.seekTo(seconds: targetSec)
+                                        }
+                                    )
+                                } else {
+                                    ScrollView {
+                                        Text(track.lyrics.isEmpty ? "Lyrics are not currently available for this track. Tap 'Fix Lyrics' above to search manually." : track.lyrics)
+                                            .font(.system(size: 15))
+                                            .foregroundColor(Color(hex: 0xEEEEEE))
+                                            .lineSpacing(6)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .padding(16)
+                                    }
+                                }
+                            }
+                            .frame(width: artSize, height: artSize)
+                            .background(Color.white.opacity(0.06))
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                            )
+                        } else {
+                            AsyncImage(url: URL(string: track.thumbnailUrl)) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image
+                                        .resizable()
+                                        .aspectRatio(contentMode: .fill)
+                                case .failure:
+                                    ZStack {
+                                        Rectangle().fill(AppTheme.ytMusicCardBg)
+                                        Image(systemName: "music.note")
+                                            .font(.system(size: 40))
+                                            .foregroundColor(.white.opacity(0.35))
+                                    }
+                                case .empty:
+                                    Rectangle().fill(AppTheme.ytMusicCardBg)
+                                @unknown default:
+                                    Rectangle().fill(AppTheme.ytMusicCardBg)
+                                }
+                            }
+                            .frame(width: artSize, height: artSize)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                            .shadow(color: Color(hex: 0xFF1744, alpha: 0.35), radius: 22, x: 0, y: 10)
+                            .onTapGesture {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    showInPlayerLyrics = true
+                                }
                             }
                         }
-                        .frame(width: artSize, height: artSize)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                        )
-                        .shadow(color: Color(hex: 0xFF1744, alpha: 0.35), radius: 22, x: 0, y: 10)
 
                         // Animated Visualizer
                         if isPlaying {
@@ -141,8 +218,8 @@ struct MusicPlayerView: View {
 
                     Spacer(minLength: 8)
 
-                    // Title & Like / Dislike Section
-                    HStack(spacing: 12) {
+                    // Title & Action Icons Section (PlaylistAdd, Download, Lyrics, Like)
+                    HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(track.title)
                                 .font(.system(size: 19, weight: .bold))
@@ -173,11 +250,17 @@ struct MusicPlayerView: View {
                                 .frame(width: 34, height: 34)
                         }
 
-                        Button(action: { userData.toggleDislike(track.id) }) {
-                            Image(systemName: userData.isDisliked(track.id) ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                                .font(.system(size: 20))
-                                .foregroundColor(userData.isDisliked(track.id) ? AppTheme.ytMusicRedAccent : .white)
+                        Button(action: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                showInPlayerLyrics.toggle()
+                            }
+                        }) {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundColor(showInPlayerLyrics ? Color(hex: 0x3EA6FF) : .white)
                                 .frame(width: 34, height: 34)
+                                .background(showInPlayerLyrics ? Color(hex: 0x1E3A5F) : Color.clear)
+                                .clipShape(Circle())
                         }
 
                         Button(action: { userData.toggleLike(track) }) {
@@ -198,15 +281,14 @@ struct MusicPlayerView: View {
                     transportControlsSection
                         .padding(.horizontal, 20)
                         .padding(.top, 10)
-                        .padding(.bottom, 12)
 
-                    // Dock Clearance
-                    Spacer().frame(height: 54 + max(safeBottom, 8))
+                    // Amazon Music-Inspired Horizontal Action Row: [ Share ] [ Cast ] [ Queue ] [ More ⋮ ]
+                    amazonActionRow
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                        .padding(.bottom, max(safeBottom, 14) + 6)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                // Liquid Glass Bottom Sheet Dock [ UP NEXT | LYRICS | RELATED ]
-                bottomSheetDock(safeBottom: safeBottom, maxHeight: min(geo.size.height * 0.65, 480))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
@@ -221,12 +303,12 @@ struct MusicPlayerView: View {
             .gesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
-                        if !isSheetExpanded && value.translation.height > 0 {
+                        if value.translation.height > 0 {
                             dragOffset = value.translation.height
                         }
                     }
                     .onEnded { value in
-                        if !isSheetExpanded && (value.translation.height > 80 || value.predictedEndTranslation.height > 150) {
+                        if value.translation.height > 80 || value.predictedEndTranslation.height > 150 {
                             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                 onCollapse()
                             }
@@ -301,6 +383,94 @@ struct MusicPlayerView: View {
                     onDismiss: { activeSheet = nil }
                 )
                 .presentationDetents([.medium, .large])
+            case .queue:
+                MusicQueueSheetView(
+                    currentTrack: track,
+                    isPlaying: isPlaying,
+                    onTrackSelected: { selected in
+                        onTrackSelected(selected)
+                    },
+                    onDismiss: { activeSheet = nil }
+                )
+                .presentationDetents([.medium, .large])
+            case .moreOptions:
+                MoreOptionsSheetView(
+                    track: track,
+                    eqSubtitle: selectedEqProfile,
+                    qualitySubtitle: playbackService.playbackQuality,
+                    onViewAlbum: {
+                        activeSheet = nil
+                        isResolvingAlbum = true
+                        Task {
+                            let resolved = await AlbumDataRepository.shared.resolveAlbumForTrack(track)
+                            await MainActor.run {
+                                isResolvingAlbum = false
+                                if let alb = resolved {
+                                    let playlist = AlbumDataRepository.shared.toUserPlaylist(album: alb)
+                                    if let onAlbumClick = onAlbumClick {
+                                        onAlbumClick(playlist)
+                                    } else {
+                                        unavailableAlbumTrack = track
+                                        showUnavailableAlbumAlert = true
+                                    }
+                                } else {
+                                    unavailableAlbumTrack = track
+                                    showUnavailableAlbumAlert = true
+                                }
+                            }
+                        }
+                    },
+                    onEqualizer: {
+                        activeSheet = .equalizer
+                    },
+                    onAudioQuality: {
+                        activeSheet = .audioQuality
+                    },
+                    onDismiss: { activeSheet = nil }
+                )
+                .presentationDetents([.height(310)])
+            case .audioQuality:
+                AudioQualitySheetView(onDismiss: { activeSheet = nil })
+                    .presentationDetents([.height(360)])
+            case .equalizer:
+                EqualizerSheetView(onDismiss: { activeSheet = nil })
+                    .presentationDetents([.height(390)])
+            case .cast:
+                CastDeviceSheetView(onDismiss: { activeSheet = nil })
+                    .presentationDetents([.height(320)])
+            }
+        }
+        .alert(
+            (unavailableAlbumTrack?.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame)
+                ? "Single Release Info"
+                : "Album information unavailable",
+            isPresented: $showUnavailableAlbumAlert
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            let t = unavailableAlbumTrack ?? track
+            let art = t.originalArtist.isEmpty ? (t.artist.isEmpty ? t.channelName : t.artist) : t.originalArtist
+            if t.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame {
+                Text("Track: \(t.title)\nArtist: \(art)\nRelease: Single (no separate multi-track album).")
+            } else {
+                Text("Album information is unavailable for \"\(t.title)\" by \(art).")
+            }
+        }
+        .overlay {
+            if isResolvingAlbum {
+                ZStack {
+                    Color.black.opacity(0.45).ignoresSafeArea()
+                    HStack(spacing: 12) {
+                        ProgressView().tint(.white)
+                        Text("Loading album details...")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 14)
+                    .background(Color(hex: 0x1B1C28))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                }
             }
         }
         .overlay(alignment: .top) {
@@ -394,17 +564,6 @@ struct MusicPlayerView: View {
         .overlay {
             FloatingReactionsOverlay()
         }
-        .task(id: track.id) {
-            if playbackService.playbackQueue.count <= 1 {
-                isLoadingRelated = true
-                let results = await YouTubeSearchEngine.getRelatedVideos(video: track, isMusicOnly: true)
-                if !results.isEmpty {
-                    dynamicRelated = results
-                    playbackService.setQueue([track] + results)
-                }
-                isLoadingRelated = false
-            }
-        }
     }
 
     // MARK: - Subviews
@@ -426,8 +585,7 @@ struct MusicPlayerView: View {
                 Spacer()
 
                 Button(action: { activeSheet = .settings }) {
-                    Image(systemName: "ellipsis")
-                        .rotationEffect(.degrees(90))
+                    Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 38, height: 38)
@@ -582,226 +740,77 @@ struct MusicPlayerView: View {
         }
     }
 
-    private func bottomSheetDock(safeBottom: CGFloat, maxHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            // Drag / Handle Indicator
-            Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 36, height: 4)
-                .padding(.top, 8)
-                .padding(.bottom, 6)
-
-            // Dock Header with Tab Pills & Expand/Collapse Chevron
-            HStack {
-                HStack(spacing: 6) {
-                    ForEach(MusicSheetTab.allCases, id: \.self) { tab in
-                        let isActive = activeTab == tab
-                        Button(action: {
-                            activeTab = tab
-                            if !isSheetExpanded {
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                                    isSheetExpanded = true
-                                }
-                            }
-                        }) {
-                            Text(tab.rawValue)
-                                .font(.system(size: 11, weight: isActive ? .bold : .medium))
-                                .foregroundColor(isActive ? .white : Color(hex: 0x9E9EAF))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(isActive ? Color.white.opacity(0.18) : Color.white.opacity(0.04))
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .strokeBorder(isActive ? LiquidGlassDefaults.borderSpecular : LiquidGlassDefaults.borderSubtle, lineWidth: 1)
-                                )
-                        }
-                    }
+    private var amazonActionRow: some View {
+        HStack(spacing: 4) {
+            Button(action: shareCurrentTrack) {
+                VStack(spacing: 4) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 18, weight: .medium))
+                    Text("Share")
+                        .font(.system(size: 11, weight: .medium))
                 }
-
-                Spacer()
-
-                Button(action: {
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                        isSheetExpanded.toggle()
-                    }
-                }) {
-                    Image(systemName: isSheetExpanded ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xAAAAAA))
-                        .padding(6)
-                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 6)
 
-            if isSheetExpanded {
-                Divider().background(Color(hex: 0x333333))
-
-                ScrollView {
-                    switch activeTab {
-                    case .upNext:
-                        LazyVStack(spacing: 8) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Autoplay")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundColor(.white)
-                                    Text("Tailored to your taste")
-                                        .font(.system(size: 11))
-                                        .foregroundColor(Color(hex: 0xAAAAAA))
-                                }
-                                Spacer()
-                                Toggle("", isOn: Binding(
-                                    get: { playbackService.isAutoplayEnabled },
-                                    set: { _ in playbackService.toggleAutoplay() }
-                                ))
-                                .labelsHidden()
-                                .tint(AppTheme.ytMusicRedAccent)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 4)
-
-                            if (isLoadingRelated || playbackService.isLoadingUpNext) && queueTracks.isEmpty {
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                    .padding(24)
-                            } else if queueTracks.isEmpty {
-                                Text("No upcoming tracks")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(Color(hex: 0xAAAAAA))
-                                    .padding(24)
-                            } else {
-                                ForEach(queueTracks) { item in
-                                    Button(action: { onTrackSelected(item) }) {
-                                        HStack(spacing: 12) {
-                                            AsyncImage(url: URL(string: item.thumbnailUrl)) { img in
-                                                img.resizable().aspectRatio(contentMode: .fill)
-                                            } placeholder: {
-                                                Rectangle().fill(AppTheme.ytMusicCardBg)
-                                            }
-                                            .frame(width: 40, height: 40)
-                                            .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(item.title)
-                                                    .font(.system(size: 13, weight: .medium))
-                                                    .foregroundColor(.white)
-                                                    .lineLimit(1)
-                                                Text(item.artist.isEmpty ? item.channelName : item.artist)
-                                                    .font(.system(size: 11))
-                                                    .foregroundColor(Color(hex: 0xAAAAAA))
-                                                    .lineLimit(1)
-                                            }
-                                            Spacer()
-                                            Text(item.duration)
-                                                .font(.system(size: 12))
-                                                .foregroundColor(Color(hex: 0x888888))
-                                        }
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 5)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.vertical, 6)
-
-                    case .lyrics:
-                        VStack(spacing: 8) {
-                            HStack {
-                                Spacer()
-                                Button(action: {
-                                    let cleanT = SongMetadataExtractor.extract(
-                                        title: track.title,
-                                        rawArtist: track.artist,
-                                        channelName: track.channelName
-                                    )
-                                    customLyricsQuery = [cleanT.songTitle, cleanT.primaryArtist]
-                                        .filter { !$0.isEmpty }
-                                        .joined(separator: " ")
-                                    activeSheet = .fixLyrics
-                                    Task {
-                                        isSearchingCustomLyrics = true
-                                        customLyricsResults = await LyricsEngine.shared.searchAlternativeLyrics(query: customLyricsQuery)
-                                        isSearchingCustomLyrics = false
-                                    }
-                                }) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "magnifyingglass")
-                                            .font(.system(size: 11, weight: .bold))
-                                        Text("Fix Lyrics")
-                                            .font(.system(size: 11, weight: .bold))
-                                    }
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.white.opacity(0.12))
-                                    .clipShape(Capsule())
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.top, 6)
-
-                            if isLoadingLyrics {
-                                HStack {
-                                    Spacer()
-                                    ProgressView()
-                                        .tint(AppTheme.ytMusicRedAccent)
-                                    Spacer()
-                                }
-                                .padding(.top, 32)
-                            } else if let lyrics = lyricsResult, !lyrics.lines.isEmpty {
-                                SyncedLyricsView(
-                                    lyrics: lyrics,
-                                    currentTimeSeconds: playbackService.currentTimeSeconds,
-                                    isUserScrubbing: isUserScrubbing,
-                                    scrubPosition: scrubPosition,
-                                    onSeek: { targetSec in
-                                        playbackService.seekTo(seconds: targetSec)
-                                    }
-                                )
-                            } else {
-                                Text(track.lyrics.isEmpty ? "Lyrics are not currently available for this track. Tap 'Fix Lyrics' above to search manually." : track.lyrics)
-                                    .font(.system(size: 15))
-                                    .foregroundColor(Color(hex: 0xEEEEEE))
-                                    .lineSpacing(6)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(16)
-                            }
-                        }
-
-                    case .related:
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("About the Artist")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(.white)
-                            Text("\(track.artist.isEmpty ? track.channelName : track.artist) has over \(track.views) across YouTube and YouTube Music. Album: \(track.album.isEmpty ? "Single" : track.album).")
-                                .font(.system(size: 12))
-                                .foregroundColor(Color(hex: 0xCCCCCC))
-                                .lineSpacing(4)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                    }
+            Button(action: { activeSheet = .cast }) {
+                VStack(spacing: 4) {
+                    Image(systemName: "airplayaudio")
+                        .font(.system(size: 18, weight: .medium))
+                    Text("Cast")
+                        .font(.system(size: 11, weight: .medium))
                 }
-            } else {
-                Spacer().frame(height: max(safeBottom, 8))
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+
+            Button(action: { activeSheet = .queue }) {
+                VStack(spacing: 4) {
+                    Image(systemName: "list.bullet.below.rectangle")
+                        .font(.system(size: 18, weight: .medium))
+                    Text("Queue")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+
+            Button(action: { activeSheet = .moreOptions }) {
+                VStack(spacing: 4) {
+                    Image(systemName: "ellipsis")
+                        .rotationEffect(.degrees(90))
+                        .font(.system(size: 18, weight: .medium))
+                    Text("More")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
             }
         }
-        .frame(height: isSheetExpanded ? maxHeight : (52 + max(safeBottom, 8)))
-        .background(
-            LinearGradient(
-                colors: [Color(hex: 0x18192A, alpha: 0.98), Color(hex: 0x10111D, alpha: 0.98)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .clipShape(RoundedCornerShape(radius: 24, corners: [.topLeft, .topRight]))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
-            RoundedCornerShape(radius: 24, corners: [.topLeft, .topRight])
-                .stroke(LiquidGlassDefaults.borderSpecular, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 12, x: 0, y: -4)
+    }
+
+    private func shareCurrentTrack() {
+        let artistLabel = track.artist.isEmpty ? track.channelName : track.artist
+        let shareText = "Listen to \(track.title) by \(artistLabel) on AURALIX: https://youtu.be/\(track.id)"
+        let av = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
+        if let root = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow })?.rootViewController {
+            root.present(av, animated: true)
+        }
     }
 
     private func formatTime(_ seconds: Double) -> String {
@@ -809,6 +818,441 @@ struct MusicPlayerView: View {
         let m = total / 60
         let s = total % 60
         return String(format: "%d:%02d", m, s)
+    }
+}
+
+private struct MusicQueueSheetView: View {
+    let currentTrack: VideoItem
+    let isPlaying: Bool
+    let onTrackSelected: (VideoItem) -> Void
+    let onDismiss: () -> Void
+
+    @ObservedObject var playbackService = MediaPlaybackService.shared
+    @State private var showClearConfirm = false
+
+    private var queue: [VideoItem] {
+        playbackService.playbackQueue.isEmpty ? [currentTrack] : playbackService.playbackQueue
+    }
+
+    private var currentIdx: Int {
+        queue.firstIndex(where: { $0.id == currentTrack.id }) ?? 0
+    }
+
+    private var nowPlayingItem: VideoItem {
+        queue.indices.contains(currentIdx) ? queue[currentIdx] : currentTrack
+    }
+
+    private var upcomingItems: [VideoItem] {
+        currentIdx + 1 < queue.count ? Array(queue[(currentIdx + 1)...]) : []
+    }
+
+    var body: some View {
+        NavigationView {
+            VStack(spacing: 0) {
+                if !upcomingItems.isEmpty {
+                    HStack {
+                        Text("\(upcomingItems.count) upcoming")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Color(hex: 0x9E9EAF))
+                        Spacer()
+                        Button(action: { showClearConfirm = true }) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Clear Queue")
+                                    .font(.system(size: 12, weight: .bold))
+                            }
+                            .foregroundColor(Color(hex: 0xFF8A80))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.red.opacity(0.14))
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+
+                List {
+                    Section(header: Text("NOW PLAYING").font(.system(size: 11, weight: .bold)).foregroundColor(Color(hex: 0x38BDF8))) {
+                        HStack(spacing: 12) {
+                            AsyncImage(url: URL(string: nowPlayingItem.thumbnailUrl)) { img in
+                                img.resizable().aspectRatio(contentMode: .fill)
+                            } placeholder: {
+                                Rectangle().fill(Color.white.opacity(0.08))
+                            }
+                            .frame(width: 44, height: 44)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(nowPlayingItem.title)
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                                Text(nowPlayingItem.artist.isEmpty ? nowPlayingItem.channelName : nowPlayingItem.artist)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(hex: 0xAEB4C8))
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Text(isPlaying ? "Playing" : "Paused")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color(hex: 0x38BDF8))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color(hex: 0x38BDF8).opacity(0.16))
+                                .clipShape(Capsule())
+                        }
+                        .listRowBackground(Color(hex: 0x1F2335))
+                    }
+
+                    Section(header: Text("NEXT IN QUEUE").font(.system(size: 11, weight: .bold)).foregroundColor(Color(hex: 0x9E9EAF))) {
+                        if upcomingItems.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "list.bullet.below.rectangle")
+                                    .font(.system(size: 26))
+                                    .foregroundColor(Color(hex: 0x8E90A2))
+                                Text("Your queue is empty")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.white)
+                                Text("Upcoming songs have been cleared. Your current track keeps playing.")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Color(hex: 0x8E90A2))
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                            .listRowBackground(Color.clear)
+                        } else {
+                            ForEach(Array(upcomingItems.enumerated()), id: \.offset) { idx, song in
+                                HStack(spacing: 10) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(Color(hex: 0x8E90A2))
+                                        .frame(width: 20)
+
+                                    AsyncImage(url: URL(string: song.thumbnailUrl)) { img in
+                                        img.resizable().aspectRatio(contentMode: .fill)
+                                    } placeholder: {
+                                        Rectangle().fill(Color.white.opacity(0.08))
+                                    }
+                                    .frame(width: 40, height: 40)
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(song.title)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                        Text(song.artist.isEmpty ? song.channelName : song.artist)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(Color(hex: 0x8E90A2))
+                                            .lineLimit(1)
+                                    }
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        onTrackSelected(song)
+                                        onDismiss()
+                                    }
+
+                                    Spacer()
+
+                                    Button(action: { playbackService.removeFromQueue(id: song.id) }) {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.system(size: 16))
+                                            .foregroundColor(Color(hex: 0x8E90A2))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .listRowBackground(Color(hex: 0x161722))
+                            }
+                            .onMove { source, destination in
+                                for srcIdx in source {
+                                    let fromBacking = currentIdx + 1 + srcIdx
+                                    let toBacking = min(queue.count - 1, currentIdx + 1 + (destination > srcIdx ? destination - 1 : destination))
+                                    playbackService.moveQueueItem(fromIndex: fromBacking, toIndex: toBacking)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .environment(\.editMode, .constant(upcomingItems.count > 1 ? .active : .inactive))
+            }
+            .background(Color(hex: 0x12131F).ignoresSafeArea())
+            .navigationTitle("Playback Queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", action: onDismiss)
+                }
+            }
+            .alert("Clear all upcoming songs?", isPresented: $showClearConfirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Clear Queue", role: .destructive) {
+                    playbackService.clearUpcomingQueue()
+                }
+            } message: {
+                Text("This clears upcoming queued songs without stopping your current song or affecting downloads and playlists.")
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct MoreOptionsSheetView: View {
+    let track: VideoItem
+    let eqSubtitle: String
+    let qualitySubtitle: String
+    let onViewAlbum: () -> Void
+    let onEqualizer: () -> Void
+    let onAudioQuality: () -> Void
+    let onDismiss: () -> Void
+
+    private var albumSubtitle: String {
+        let trimmed = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare("Single") == .orderedSame {
+            return "Release • Single"
+        }
+        if !trimmed.isEmpty && trimmed.caseInsensitiveCompare("Unknown") != .orderedSame {
+            return trimmed
+        }
+        return "Open release & tracklist"
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                AsyncImage(url: URL(string: track.thumbnailUrl)) { img in
+                    img.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    Rectangle().fill(Color.white.opacity(0.08))
+                }
+                .frame(width: 42, height: 42)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text(track.artist.isEmpty ? track.channelName : track.artist)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: 0x9E9EAF))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.1))
+                        .clipShape(Circle())
+                }
+            }
+
+            Divider().background(Color.white.opacity(0.1))
+
+            moreRow(icon: "square.stack", title: "View Album", subtitle: albumSubtitle, action: onViewAlbum)
+            moreRow(icon: "slider.vertical.3", title: "Equalizer", subtitle: eqSubtitle, action: onEqualizer)
+            moreRow(icon: "waveform", title: "Audio Quality", subtitle: qualitySubtitle, action: onAudioQuality)
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Color(hex: 0x12131F).ignoresSafeArea())
+    }
+
+    private func moreRow(icon: String, title: String, subtitle: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: 0x9E9EAF))
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13))
+                    .foregroundColor(Color(hex: 0x8E90A2))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+private struct AudioQualitySheetView: View {
+    let onDismiss: () -> Void
+    @ObservedObject var playbackService = MediaPlaybackService.shared
+    private let qualities = ["Auto (1080p)", "1080p HD", "720p HD", "480p", "360p"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Audio Quality")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("Close", action: onDismiss)
+                    .foregroundColor(Color(hex: 0x38BDF8))
+            }
+
+            Divider().background(Color.white.opacity(0.1))
+
+            ForEach(qualities, id: \.self) { q in
+                let isSelected = playbackService.playbackQuality == q
+                Button(action: {
+                    playbackService.setPlaybackQuality(q)
+                    onDismiss()
+                }) {
+                    HStack {
+                        Text(q)
+                            .font(.system(size: 15, weight: isSelected ? .bold : .regular))
+                            .foregroundColor(isSelected ? Color(hex: 0x38BDF8) : .white)
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .foregroundColor(Color(hex: 0x38BDF8))
+                        }
+                    }
+                    .padding(.vertical, 10)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Color(hex: 0x12131F).ignoresSafeArea())
+    }
+}
+
+private struct EqualizerSheetView: View {
+    let onDismiss: () -> Void
+    @AppStorage("auralix_eq_profile") private var selectedProfile = "Flat (Default)"
+    private let profiles = ["Flat (Default)", "Bass Boost", "Vocal Clarity", "Acoustic", "Electronic / Dance", "Rock / Punchy"]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Equalizer & Sound Profile")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("Done", action: onDismiss)
+                    .foregroundColor(Color(hex: 0x38BDF8))
+            }
+
+            Divider().background(Color.white.opacity(0.1))
+
+            ForEach(profiles, id: \.self) { profile in
+                let isSelected = selectedProfile == profile
+                Button(action: { selectedProfile = profile }) {
+                    HStack {
+                        Text(profile)
+                            .font(.system(size: 15, weight: isSelected ? .bold : .regular))
+                            .foregroundColor(isSelected ? Color(hex: 0xC084FC) : .white)
+                        Spacer()
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .foregroundColor(Color(hex: 0xC084FC))
+                        }
+                    }
+                    .padding(.vertical, 9)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Color(hex: 0x12131F).ignoresSafeArea())
+    }
+}
+
+private struct CastDeviceSheetView: View {
+    let onDismiss: () -> Void
+
+    private var externalOutputs: [AVAudioSessionPortDescription] {
+        AVAudioSession.sharedInstance().currentRoute.outputs.filter {
+            $0.portType != .builtInSpeaker && $0.portType != .builtInReceiver
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Connect to a device")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.white)
+                Spacer()
+                Button("Close", action: onDismiss)
+                    .foregroundColor(Color(hex: 0x38BDF8))
+            }
+
+            Divider().background(Color.white.opacity(0.1))
+
+            if externalOutputs.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "hifispeaker")
+                        .font(.system(size: 28))
+                        .foregroundColor(Color(hex: 0x8E90A2))
+                    Text("No external cast devices active")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("Use the AirPlay button below to select a nearby AirPlay or Bluetooth speaker.")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: 0x8E90A2))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            } else {
+                ForEach(externalOutputs, id: \.uid) { output in
+                    HStack(spacing: 12) {
+                        Image(systemName: "airplayaudio")
+                            .foregroundColor(Color(hex: 0x38BDF8))
+                        Text(output.portName)
+                            .foregroundColor(.white)
+                            .font(.system(size: 14, weight: .semibold))
+                        Spacer()
+                        Text("Connected")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(Color(hex: 0x38BDF8))
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+            }
+
+            HStack {
+                Text("Open System AirPlay Picker")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+                Spacer()
+                AirPlayRoutePickerRepresentable(tintColor: .white)
+                    .frame(width: 36, height: 36)
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.08))
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(Color(hex: 0x12131F).ignoresSafeArea())
     }
 }
 

@@ -18,6 +18,7 @@ struct MainView: View {
 
     @State private var activeChannelVideo: VideoItem? = nil
     @State private var activePlaylist: UserPlaylist? = nil
+    @State private var reopenPlayerOnAlbumBack: Bool = false
 
     @ObservedObject var playbackService = MediaPlaybackService.shared
 
@@ -92,8 +93,15 @@ struct MainView: View {
                             playlistId: pl.id,
                             initialPlaylist: pl,
                             appMode: appMode,
-                            onBack: { activePlaylist = nil },
+                            onBack: {
+                                activePlaylist = nil
+                                if reopenPlayerOnAlbumBack {
+                                    reopenPlayerOnAlbumBack = false
+                                    isPlayerExpanded = true
+                                }
+                            },
                             onVideoSelected: { video, queue in
+                                reopenPlayerOnAlbumBack = false
                                 playbackService.playTrack(video, queue: queue)
                                 isPlayerExpanded = true
                             }
@@ -306,7 +314,12 @@ struct MainView: View {
                             },
                             isBackgroundPlay: playbackService.isBackgroundPlayEnabled,
                             onToggleBackgroundPlay: { playbackService.toggleBackgroundPlay() },
-                            onSwitchToVideoMode: { appMode = .youtube }
+                            onSwitchToVideoMode: { appMode = .youtube },
+                            onAlbumClick: { albumPlaylist in
+                                activePlaylist = albumPlaylist
+                                reopenPlayerOnAlbumBack = true
+                                isPlayerExpanded = false
+                            }
                         )
                     }
                 }

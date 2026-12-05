@@ -433,4 +433,118 @@ object AlbumDataRepository {
             customCoverUrl = resolvedCover.ifBlank { album.coverUrl }
         )
     }
+
+    /**
+     * Resolves the real album (or EP / Mixtape / Single release) associated with [track].
+     * Never invents an album name from the song title and never returns an artist page.
+     * Returns null when authentic album/release information is unavailable.
+     */
+    suspend fun resolveAlbumForTrack(track: VideoItem): AlbumItem? = withContext(Dispatchers.IO) {
+        val cleanTitle = (track.originalTitle.ifBlank { track.title }).trim()
+        val rawArtist = (track.originalArtist.ifBlank { track.artist }.ifBlank { track.channelName }).trim()
+        val primaryArtist = rawArtist.split(",", "&", "feat.", "ft.", "x ").firstOrNull()?.trim().orEmpty()
+        val rawAlbum = track.album.trim()
+
+        val hasNamedAlbum = rawAlbum.isNotBlank() &&
+            !rawAlbum.equals("Single", ignoreCase = true) &&
+            !rawAlbum.equals("Unknown", ignoreCase = true) &&
+            !rawAlbum.equals("Unknown Album", ignoreCase = true) &&
+            !rawAlbum.equals("YouTube Music", ignoreCase = true)
+
+        fun normalizeKey(s: String): String = s.lowercase()
+            .replace(Regex("\\([^)]*\\)"), "")
+            .replace(Regex("\\[[^]]*]"), "")
+            .replace(Regex("[^a-z0-9\\u0900-\\u097f]"), "")
+
+        val targetTitleKey = normalizeKey(cleanTitle)
+        val localAlbums = getAllAlbums()
+
+        // 1. Check local user/curated albums containing this exact track ID or matching explicit album title
+        val localByTrack = localAlbums.find { alb ->
+            alb.tracks.any { it.id == track.id }
+        }
+        if (localByTrack != null) {
+            val fetchedTracks = if (localByTrack.tracks.isNotEmpty()) localByTrack.tracks else getOrFetchAlbumTracks(localByTrack)
+            return@withContext localByTrack.copy(
+                tracks = fetchedTracks,
+                trackCount = if (localByTrack.trackCount > 0) localByTrack.trackCount else fetchedTracks.size
+            )
+        }
+
+        if (hasNamedAlbum) {
+            val albumKey = normalizeKey(rawAlbum)
+            val localByName = localAlbums.find { alb ->
+                normalizeKey(alb.title) == albumKey ||
+                    (alb.title.equals(rawAlbum, ignoreCase = true) &&
+                        (primaryArtist.isBlank() || alb.artist.contains(primaryArtist, ignoreCase = true)))
+            }
+            if (localByName != null) {
+                val fetchedTracks = if (localByName.tracks.isNotEmpty()) localByName.tracks else getOrFetchAlbumTracks(localByName)
+                return@withContext localByName.copy(
+                    tracks = fetchedTracks,
+                    trackCount = if (localByName.trackCount > 0) localByName.trackCount else fetchedTracks.size
+                )
+            }
+
+            // 2. Search YouTube Music InnerTube albums using the explicit album name
+            val remoteMatches = searchAlbums("$rawAlbum $primaryArtist".trim()).ifEmpty { searchAlbums(rawAlbum) }
+            val bestNamed = remoteMatches.firstOrNull { cand ->
+                normalizeKey(cand.title) == albumKey &&
+                    (primaryArtist.isBlank() || cand.artist.contains(primaryArtist, ignoreCase = true))
+            } ?: remoteMatches.firstOrNull { cand ->
+                cand.title.contains(rawAlbum, ignoreCase = true) || rawAlbum.contains(cand.title, ignoreCase = true)
+            }
+
+            if (bestNamed != null) {
+                val fetchedTracks = getOrFetchAlbumTracks(bestNamed)
+                return@withContext bestNamed.copy(
+                    tracks = fetchedTracks,
+                    trackCount = fetchedTracks.size.takeIf { it > 0 } ?: bestNamed.trackCount
+                )
+            }
+        }
+
+        // 3. No local or explicit named album: look up InnerTube Albums/Releases for "title artist"
+        val query = "$cleanTitle $primaryArtist".trim()
+        if (query.isBlank()) return@withContext null
+
+        val remoteCandidates = try {
+            searchAlbums(query)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        val multiTrackFirst = remoteCandidates.sortedBy { it.releaseType.equals("Single", ignoreCase = true) }
+        for (candidate in multiTrackFirst.take(3)) {
+            if (primaryArtist.isNotBlank() &&
+                candidate.artist.isNotBlank() &&
+                !candidate.artist.contains(primaryArtist, ignoreCase = true) &&
+                !rawArtist.contains(candidate.artist, ignoreCase = true)
+            ) {
+                continue
+            }
+            val fetchedTracks = try {
+                getOrFetchAlbumTracks(candidate)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val containsTrack = fetchedTracks.any { candTrack ->
+                candTrack.id == track.id ||
+                    (targetTitleKey.isNotBlank() && normalizeKey(candTrack.title) == targetTitleKey)
+            }
+            val isExplicitSingleMatch = candidate.releaseType.equals("Single", ignoreCase = true) &&
+                targetTitleKey.isNotBlank() &&
+                normalizeKey(candidate.title) == targetTitleKey
+
+            if (containsTrack || isExplicitSingleMatch) {
+                val finalTracks = fetchedTracks.ifEmpty { listOf(track) }
+                return@withContext candidate.copy(
+                    tracks = finalTracks,
+                    trackCount = finalTracks.size.takeIf { it > 0 } ?: candidate.trackCount
+                )
+            }
+        }
+
+        null
+    }
 }

@@ -80,11 +80,6 @@ fun getTrackPalette(track: VideoItem): AmbientPalette {
     return ArtworkColorExtractor.getPaletteSync(track)
 }
 
-enum class MusicSheetTab {
-    UP_NEXT,
-    RELATED
-}
-
 @Composable
 fun MusicPlayerScreen(
     track: VideoItem,
@@ -100,9 +95,9 @@ fun MusicPlayerScreen(
     onSwipeDownDelta: (Float) -> Unit = {},
     onSwipeDownRelease: (Float) -> Unit = {},
     onChannelClick: ((VideoItem) -> Unit)? = null,
+    onAlbumClick: ((com.videoguard.app.model.UserPlaylist) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var activeTab by remember { mutableStateOf(MusicSheetTab.UP_NEXT) }
     val userPlaylists by com.videoguard.app.data.UserDataRepository.playlists.collectAsState()
     val isLiked = remember(userPlaylists, track.id, track.title) {
         com.videoguard.app.data.UserDataRepository.isLiked(track.id, track.title, track.artist)
@@ -110,10 +105,14 @@ fun MusicPlayerScreen(
     var isDisliked by remember { mutableStateOf(false) }
     val isShuffle by com.videoguard.app.service.PlaybackController.isShuffleEnabled.collectAsState()
     val isRepeat by com.videoguard.app.service.PlaybackController.isLoopEnabled.collectAsState()
-    val isAutoplay by com.videoguard.app.service.PlaybackController.isAutoplayEnabled.collectAsState()
-    var sliderPosition by remember { mutableFloatStateOf(0.35f) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
+    var showAudioQualitySheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
+    var showMoreOptionsSheet by remember { mutableStateOf(false) }
+    var isResolvingAlbum by remember { mutableStateOf(false) }
+    var unavailableAlbumTrack by remember { mutableStateOf<VideoItem?>(null) }
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showListenTogetherSheet by remember { mutableStateOf(false) }
     val isJamActive by com.videoguard.app.data.ListenTogetherEngine.isInRoom.collectAsState()
@@ -121,25 +120,20 @@ fun MusicPlayerScreen(
     val jamParticipants by com.videoguard.app.data.ListenTogetherEngine.participants.collectAsState()
     val offlineTracks by com.videoguard.app.data.UserDataRepository.offlineTracks.collectAsState()
     val isTrackDownloaded = offlineTracks.any { it.id == track.id }
-    val currentDownload by com.videoguard.app.data.UserDataRepository.currentDownload.collectAsState()
     val sleepTimerRemaining by com.videoguard.app.service.PlaybackController.sleepTimerRemainingSeconds.collectAsState()
+    val streamingQuality by com.videoguard.app.data.AppSettingsRepository.streamingQuality.collectAsState()
+    val currentStreamQuality by com.videoguard.app.service.PlaybackController.playbackQuality.collectAsState()
+    val isEqActive by com.videoguard.app.audio.EqualizerEngine.isEnabled.collectAsState()
+    val activeEqPreset by com.videoguard.app.audio.EqualizerEngine.currentPreset.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showLyricsCardDialog by remember { mutableStateOf(false) }
     var selectedLyricsLinesForCard by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    val ghostCachedIds by com.videoguard.app.data.GhostCacheEngine.cachedTrackIds.collectAsState()
-    val isTrackGhostCached = remember(ghostCachedIds, track.id) {
-        ghostCachedIds.contains(track.id) || com.videoguard.app.data.GhostCacheEngine.getCachedFile(context, track.id) != null
-    }
-
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val liveQueue by com.videoguard.app.service.PlaybackController.playbackQueue.collectAsState()
-    val isLoadingRelated by com.videoguard.app.service.PlaybackController.isReplenishingQueueState.collectAsState()
-    var dynamicRelated by remember(track.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
-    var isSheetExpanded by remember { mutableStateOf(false) }
 
     var extractedPalette by remember(track.id, track.thumbnailUrl) {
         mutableStateOf(ArtworkColorExtractor.getPaletteSync(track))
@@ -152,47 +146,10 @@ fun MusicPlayerScreen(
 
     LaunchedEffect(track.id) {
         val isOffline = com.videoguard.app.service.PlaybackController.isOfflineModeActive
-        if (isOffline) {
-            val offlineList = com.videoguard.app.data.UserDataRepository.offlineTracks.value
-            if (offlineList.size > 1) {
-                dynamicRelated = offlineList.filter { it.id != track.id }
-            }
-        } else {
+        if (!isOffline) {
             com.videoguard.app.service.PlaybackController.replenishQueueIfNeeded(track)
         }
     }
-
-    val queueTracks = remember(liveQueue, dynamicRelated, offlineTracks, track.id) {
-        val isOffline = com.videoguard.app.service.PlaybackController.isOfflineModeActive
-        val rawList = when {
-            isOffline -> {
-                if (liveQueue.isNotEmpty()) liveQueue else offlineTracks
-            }
-            liveQueue.isNotEmpty() -> {
-                liveQueue
-            }
-            dynamicRelated.isNotEmpty() -> {
-                listOf(track) + dynamicRelated
-            }
-            else -> {
-                listOf(track)
-            }
-        }
-        rawList.distinctBy { it.id }
-    }
-
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val screenHeight = configuration.screenHeightDp.dp
-    val peekSheetHeight = 58.dp + navBarBottom
-    val expandedSheetHeight = (screenHeight * 0.75f).coerceAtLeast(540.dp) + navBarBottom
-    val sheetHeight by animateDpAsState(
-        targetValue = if (isSheetExpanded) expandedSheetHeight else peekSheetHeight,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "sheetHeight"
-    )
 
     // Audio Visualizer waveform animation
     val infiniteTransition = rememberInfiniteTransition(label = "audioWave")
@@ -511,11 +468,11 @@ fun MusicPlayerScreen(
                 .zIndex(100f)
         )
 
-        // Main Player UI (Fixed height, generous spacing, never squashed!)
+        // Main Player UI (Amazon Music-inspired clean layout respecting navigation bar insets)
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = peekSheetHeight)
+                .padding(bottom = navBarBottom + 10.dp)
         ) {
         // Top Drag Handle & Bar Area with Vertical Drag Gesture
         Column(
@@ -769,32 +726,6 @@ fun MusicPlayerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val isEqActive by com.videoguard.app.audio.EqualizerEngine.isEnabled.collectAsState()
-                IconButton(
-                    onClick = { showEqualizerSheet = true },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .shadow(elevation = 6.dp, shape = CircleShape)
-                        .clip(CircleShape)
-                        .background(
-                            if (isEqActive) Color(0xFF8B5CF6).copy(alpha = 0.28f)
-                            else Color.White.copy(alpha = 0.12f)
-                        )
-                        .border(
-                            1.dp,
-                            if (isEqActive) androidx.compose.ui.graphics.SolidColor(Color(0xFF8B5CF6).copy(alpha = 0.7f))
-                            else LiquidGlassDefaults.BorderSpecular,
-                            CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Equalizer",
-                        tint = if (isEqActive) Color(0xFFC084FC) else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
                 IconButton(
                     onClick = { showSettingsSheet = true },
                     modifier = Modifier
@@ -805,10 +736,10 @@ fun MusicPlayerScreen(
                         .border(1.dp, LiquidGlassDefaults.BorderSpecular, CircleShape)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Options",
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Playback Settings",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -1111,7 +1042,6 @@ fun MusicPlayerScreen(
                                     .background(Color(0xFF161616))
                                     .clickable {
                                         showInPlayerLyrics = true
-                                        isSheetExpanded = false
                                     }
                             ) {
                                 AsyncImage(
@@ -1194,13 +1124,10 @@ fun MusicPlayerScreen(
                 )
             }
 
-            // Music / Lyrics Toggle Button ("wo jo music wala button nhi tha wo lga de uskle press krke lyrics aaengi")
+            // Music / Lyrics Toggle Button
             IconButton(
                 onClick = {
                     showInPlayerLyrics = !showInPlayerLyrics
-                    if (showInPlayerLyrics) {
-                        isSheetExpanded = false
-                    }
                 },
                 modifier = Modifier
                     .size(40.dp)
@@ -1284,34 +1211,15 @@ fun MusicPlayerScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(
-                    onClick = {
-                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_SUBJECT, track.title)
-                            putExtra(android.content.Intent.EXTRA_TEXT, "Listen to ${track.title} by ${track.artist} on AURALIX: https://youtu.be/${track.id}")
-                        }
-                        context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Track"))
-                    },
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color.White.copy(alpha = 0.10f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = "AAC",
-                        color = Color.White.copy(alpha = 0.85f),
+                        text = if (streamingQuality.equals("Lossless", true)) "HD" else "AAC",
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1467,347 +1375,62 @@ fun MusicPlayerScreen(
                 )
             }
         } // End of Playback Controls Row
-        } // End of Main Player Column
 
-        // Darkened Scrim behind bottom sheet when expanded (tap to collapse)
-        AnimatedVisibility(
-            visible = isSheetExpanded,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable { isSheetExpanded = false }
-            )
-        }
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Bottom Sheet Tabs: [ UP NEXT | LYRICS ] - Liquid Glass Dock Overlay (Slides UP over controls!)
-        Card(
+        // Amazon Music-Inspired Horizontal Action Row: [ Share ] [ Cast ] [ Queue ] [ More ⋮ ]
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(sheetHeight)
-                .align(Alignment.BottomCenter)
-                .shadow(elevation = 20.dp, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-            border = BorderStroke(1.dp, LiquidGlassDefaults.BorderSpecular),
-            colors = CardDefaults.cardColors(
-                containerColor = Color(0xF8141524)
-            )
+                .padding(horizontal = 20.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(22.dp))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Sleek handle bar
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 5.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color.White.copy(alpha = 0.40f))
-                        .align(Alignment.CenterHorizontally)
-                        .clickable { isSheetExpanded = !isSheetExpanded }
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Tab Buttons + Expand Toggle + ABC Romanize pill
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TabPill(
-                            title = "UP NEXT",
-                            isActive = activeTab == MusicSheetTab.UP_NEXT && isSheetExpanded,
-                            onClick = {
-                                activeTab = MusicSheetTab.UP_NEXT
-                                isSheetExpanded = true
-                            }
-                        )
-                        TabPill(
-                            title = "RELATED",
-                            isActive = activeTab == MusicSheetTab.RELATED && isSheetExpanded,
-                            onClick = {
-                                activeTab = MusicSheetTab.RELATED
-                                isSheetExpanded = true
-                            }
+            AmazonActionRowButton(
+                icon = Icons.Default.Share,
+                label = "Share",
+                onClick = {
+                    val artistLabel = track.artist.ifBlank { track.channelName }
+                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, track.title)
+                        putExtra(
+                            android.content.Intent.EXTRA_TEXT,
+                            "Listen to ${track.title} by $artistLabel on AURALIX: https://youtu.be/${track.id}"
                         )
                     }
+                    context.startActivity(android.content.Intent.createChooser(shareIntent, "Share Song"))
+                },
+                modifier = Modifier.weight(1f)
+            )
 
-                    IconButton(
-                        onClick = { isSheetExpanded = !isSheetExpanded },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isSheetExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
-                            contentDescription = if (isSheetExpanded) "Collapse Queue" else "Expand Queue",
-                            tint = Color(0xFFAAAAAA),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+            AmazonActionRowButton(
+                icon = Icons.Default.Cast,
+                label = "Cast",
+                onClick = { showCastSheet = true },
+                modifier = Modifier.weight(1f)
+            )
 
-                if (isSheetExpanded && sheetHeight > 90.dp) {
-                    HorizontalDivider(color = Color(0xFF333333), thickness = 1.dp)
+            AmazonActionRowButton(
+                icon = Icons.Default.QueueMusic,
+                label = "Queue",
+                onClick = { showQueueSheet = true },
+                modifier = Modifier.weight(1f)
+            )
 
-                    // Tab Content
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        when (activeTab) {
-                            MusicSheetTab.UP_NEXT -> {
-                                if (isLoadingRelated && queueTracks.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                                    }
-                                } else if (queueTracks.isEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(vertical = 36.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.MusicNote,
-                                                contentDescription = null,
-                                                tint = Color(0xFF666666),
-                                                modifier = Modifier.size(36.dp)
-                                            )
-                                            Spacer(modifier = Modifier.height(10.dp))
-                                            Text(
-                                                text = if (com.videoguard.app.service.PlaybackController.isOfflineModeActive)
-                                                    "No more downloaded songs in queue"
-                                                else
-                                                    "No upcoming tracks",
-                                                color = Color(0xFFAAAAAA),
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        // AutoPlay Header Bar (ByTune style)
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 4.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Autoplay",
-                                                    color = Color.White,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = "Continuous music that never runs dry",
-                                                    color = Color(0xFFAAAAAA),
-                                                    fontSize = 11.sp
-                                                )
-                                            }
-                                            Switch(
-                                                checked = isAutoplay,
-                                                onCheckedChange = { com.videoguard.app.service.PlaybackController.toggleAutoplay() },
-                                                colors = SwitchDefaults.colors(
-                                                    checkedThumbColor = Color.White,
-                                                    checkedTrackColor = YTMusicRedAccent,
-                                                    uncheckedThumbColor = Color(0xFFAAAAAA),
-                                                    uncheckedTrackColor = Color(0xFF333333)
-                                                )
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-
-                                        LazyColumn(
-                                            contentPadding = PaddingValues(bottom = navBarBottom + 8.dp)
-                                        ) {
-                                            itemsIndexed(queueTracks, key = { index, item -> "${item.id}_$index" }) { _, qTrack ->
-                                                val isCurrentlyPlaying = qTrack.id == track.id
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(10.dp))
-                                                        .background(
-                                                            if (isCurrentlyPlaying) Color(0xFF1DB954).copy(alpha = 0.16f)
-                                                            else Color.Transparent
-                                                        )
-                                                        .border(
-                                                            width = if (isCurrentlyPlaying) 1.dp else 0.dp,
-                                                            color = if (isCurrentlyPlaying) Color(0xFF1DB954).copy(alpha = 0.55f) else Color.Transparent,
-                                                            shape = RoundedCornerShape(10.dp)
-                                                        )
-                                                        .clickable {
-                                                            val activeQueue = if (liveQueue.size > 1) liveQueue else listOf(track) + queueTracks
-                                                            com.videoguard.app.service.PlaybackController.playTrack(qTrack, activeQueue, preserveQueueMode = true)
-                                                        }
-                                                        .padding(horizontal = if (isCurrentlyPlaying) 8.dp else 4.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        AsyncImage(
-                                                            model = qTrack.thumbnailUrl,
-                                                            contentDescription = qTrack.title,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier
-                                                                .size(42.dp)
-                                                                .clip(RoundedCornerShape(6.dp))
-                                                        )
-                                                        if (isCurrentlyPlaying) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(42.dp)
-                                                                    .clip(RoundedCornerShape(6.dp))
-                                                                    .background(Color.Black.copy(alpha = 0.45f)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.GraphicEq,
-                                                                    contentDescription = "Playing",
-                                                                    tint = Color(0xFF1DB954),
-                                                                    modifier = Modifier.size(20.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                    }
-                                                    Spacer(modifier = Modifier.width(12.dp))
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        if (isCurrentlyPlaying) {
-                                                            Row(
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                modifier = Modifier.padding(bottom = 2.dp)
-                                                            ) {
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .clip(RoundedCornerShape(4.dp))
-                                                                        .background(Color(0xFF1DB954))
-                                                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                                                ) {
-                                                                    Text(
-                                                                        text = "NOW PLAYING",
-                                                                        color = Color.Black,
-                                                                        fontSize = 9.sp,
-                                                                        fontWeight = FontWeight.ExtraBold,
-                                                                        letterSpacing = 0.5.sp
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                        Text(
-                                                            text = qTrack.title,
-                                                            color = if (isCurrentlyPlaying) Color.White else Color(0xFFEEEEEE),
-                                                            fontSize = 13.sp,
-                                                            fontWeight = if (isCurrentlyPlaying) FontWeight.Bold else FontWeight.Medium,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Spacer(modifier = Modifier.height(2.dp))
-                                                        Text(
-                                                            text = qTrack.artist.ifEmpty { qTrack.channelName },
-                                                            color = if (isCurrentlyPlaying) Color(0xFF1DB954) else Color(0xFFAAAAAA),
-                                                            fontSize = 11.sp,
-                                                            fontWeight = if (isCurrentlyPlaying) FontWeight.SemiBold else FontWeight.Normal,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = qTrack.duration,
-                                                        color = if (isCurrentlyPlaying) Color(0xFF1DB954) else Color(0xFF888888),
-                                                        fontSize = 12.sp,
-                                                        fontWeight = if (isCurrentlyPlaying) FontWeight.Bold else FontWeight.Normal
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    // "Don't play this" button (ByTune feature)
-                                                    IconButton(
-                                                        onClick = {
-                                                            com.videoguard.app.service.PlaybackController.dontPlayTrack(qTrack)
-                                                            android.widget.Toast.makeText(context, "Won't suggest this song again", android.widget.Toast.LENGTH_SHORT).show()
-                                                        },
-                                                        modifier = Modifier.size(34.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Block,
-                                                            contentDescription = "Don't play this",
-                                                            tint = Color(0xFF777777),
-                                                            modifier = Modifier.size(17.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                        MusicSheetTab.RELATED -> {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(top = 6.dp, bottom = navBarBottom + 8.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.White.copy(alpha = 0.05f))
-                                        .clickable {
-                                            val chVideo = if (track.channelName.isNotBlank()) track else track.copy(channelName = track.artist)
-                                            onChannelClick?.invoke(chVideo)
-                                        }
-                                        .padding(12.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "About the Artist",
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = "View Channel ›",
-                                            color = Color(0xFFC084FC),
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Text(
-                                        text = "${track.artist.ifEmpty { track.channelName }} has over ${track.views} across YouTube and YouTube Music. Album: ${track.album.ifEmpty { "Single" }}.",
-                                        color = Color(0xFFCCCCCC),
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            AmazonActionRowButton(
+                icon = Icons.Default.MoreVert,
+                label = "More",
+                onClick = { showMoreOptionsSheet = true },
+                modifier = Modifier.weight(1f)
+            )
         }
-    }
+
+        } // End of Main Player Column
     }
 
     if (showSettingsSheet) {
@@ -1844,6 +1467,230 @@ fun MusicPlayerScreen(
 
     if (showEqualizerSheet) {
         com.videoguard.app.ui.components.EqualizerBottomSheet(onDismiss = { showEqualizerSheet = false })
+    }
+
+    if (showAudioQualitySheet) {
+        com.videoguard.app.ui.components.AudioQualityBottomSheet(onDismiss = { showAudioQualitySheet = false })
+    }
+
+    if (showQueueSheet) {
+        com.videoguard.app.ui.components.QueueBottomSheet(
+            currentTrack = track,
+            isPlaying = isPlaying,
+            onTrackSelected = onTrackSelected,
+            onDismiss = { showQueueSheet = false }
+        )
+    }
+
+    if (showCastSheet) {
+        com.videoguard.app.ui.components.CastDeviceBottomSheet(
+            onDismiss = { showCastSheet = false }
+        )
+    }
+
+    if (showMoreOptionsSheet) {
+        val cleanAlbumLabel = track.album.trim()
+        val albumSubtitle = when {
+            cleanAlbumLabel.equals("Single", ignoreCase = true) -> "Release • Single"
+            cleanAlbumLabel.isNotBlank() && !cleanAlbumLabel.equals("Unknown", ignoreCase = true) -> cleanAlbumLabel
+            else -> "Open release & tracklist"
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showMoreOptionsSheet = false },
+            containerColor = Color(0xF512131F),
+            dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = track.artist.ifBlank { track.channelName },
+                            color = Color(0xFF9E9EAF),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    color = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+
+                MoreOptionSheetRow(
+                    icon = Icons.Default.Album,
+                    title = "View Album",
+                    subtitle = albumSubtitle,
+                    onClick = {
+                        showMoreOptionsSheet = false
+                        isResolvingAlbum = true
+                        scope.launch {
+                            val resolved = com.videoguard.app.data.AlbumDataRepository.resolveAlbumForTrack(track)
+                            isResolvingAlbum = false
+                            if (resolved != null) {
+                                val playlist = com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(resolved)
+                                if (onAlbumClick != null) {
+                                    onAlbumClick(playlist)
+                                } else {
+                                    unavailableAlbumTrack = track
+                                }
+                            } else {
+                                unavailableAlbumTrack = track
+                            }
+                        }
+                    }
+                )
+
+                MoreOptionSheetRow(
+                    icon = Icons.Default.GraphicEq,
+                    title = "Equalizer",
+                    subtitle = if (isEqActive) "Active: $activeEqPreset" else "Presets, 5-band EQ & Bass Boost",
+                    onClick = {
+                        showMoreOptionsSheet = false
+                        showEqualizerSheet = true
+                    }
+                )
+
+                MoreOptionSheetRow(
+                    icon = Icons.Default.HighQuality,
+                    title = "Audio Quality",
+                    subtitle = "$streamingQuality streaming • $currentStreamQuality source",
+                    onClick = {
+                        showMoreOptionsSheet = false
+                        showAudioQualitySheet = true
+                    }
+                )
+            }
+        }
+    }
+
+    if (isResolvingAlbum) {
+        AlertDialog(
+            onDismissRequest = { isResolvingAlbum = false },
+            containerColor = Color(0xFF1B1C28),
+            shape = RoundedCornerShape(18.dp),
+            text = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF38BDF8),
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp
+                    )
+                    Text(
+                        text = "Loading album details...",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
+    unavailableAlbumTrack?.let { relTrack ->
+        val artistName = relTrack.originalArtist.ifBlank { relTrack.artist }.ifBlank { relTrack.channelName }
+        val rawAlbum = relTrack.album.trim()
+        val isSingle = rawAlbum.equals("Single", ignoreCase = true)
+        AlertDialog(
+            onDismissRequest = { unavailableAlbumTrack = null },
+            containerColor = Color(0xFF1B1C28),
+            shape = RoundedCornerShape(18.dp),
+            title = {
+                Text(
+                    text = if (isSingle) "Single Release Info" else "Album information unavailable",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(
+                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(relTrack.thumbnailUrl, relTrack.id),
+                            contentDescription = relTrack.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Release: ${if (isSingle) "Single" else "Unavailable"}",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Track: ${relTrack.title}",
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (artistName.isNotBlank()) {
+                                Text(
+                                    text = "Artist: $artistName",
+                                    color = Color(0xFFAEB4C8),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (isSingle) {
+                            "This song is listed as a standalone single without a separate multi-track album."
+                        } else {
+                            "Album information is unavailable for this track."
+                        },
+                        color = Color(0xFF9E9EAF),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { unavailableAlbumTrack = null }) {
+                    Text("Close", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 
     if (showWrongLyricsDialog) {
@@ -1957,32 +1804,91 @@ fun MusicPlayerScreen(
 
 
 @Composable
-private fun TabPill(
+private fun AmazonActionRowButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = Color.White,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = label,
+            color = Color(0xFFD6D8E4),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MoreOptionSheetRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
-    isActive: Boolean,
+    subtitle: String,
     onClick: () -> Unit
 ) {
-    Box(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(
-                if (isActive) Color.White.copy(alpha = 0.16f)
-                else Color.White.copy(alpha = 0.04f)
-            )
-            .border(
-                width = 1.dp,
-                brush = if (isActive) LiquidGlassDefaults.BorderSpecular else LiquidGlassDefaults.BorderSubtle,
-                shape = RoundedCornerShape(16.dp)
-            )
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            color = if (isActive) Color.White else Color(0xFF9E9EAF),
-            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 12.sp,
-            letterSpacing = 0.5.sp
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White.copy(alpha = 0.09f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (subtitle.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = Color(0xFF9E9EAF),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.Default.ChevronRight,
+            contentDescription = null,
+            tint = Color(0xFF8E90A2),
+            modifier = Modifier.size(20.dp)
         )
     }
 }
