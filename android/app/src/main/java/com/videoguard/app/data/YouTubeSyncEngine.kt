@@ -1094,31 +1094,49 @@ object YouTubeSyncEngine {
             }
             val resp = callInnerTubeMusic("next", payload) ?: return@withContext null
             var detectedBrowseId = ""
-            fun findAlbumBrowseId(node: Any?) {
-                if (detectedBrowseId.isNotBlank() || node == null) return
+
+            fun findMprebInNode(node: Any?): String? {
                 when (node) {
                     is JSONObject -> {
-                        val be = node.optJSONObject("browseEndpoint")
-                        val bid = be?.optString("browseId", "").orEmpty()
-                        if (bid.startsWith("MPREb_")) {
-                            detectedBrowseId = bid
-                            return
-                        }
+                        val bid = node.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty()
+                        if (bid.startsWith("MPREb_")) return bid
                         val keys = node.keys()
                         while (keys.hasNext()) {
-                            findAlbumBrowseId(node.opt(keys.next()))
-                            if (detectedBrowseId.isNotBlank()) return
+                            findMprebInNode(node.opt(keys.next()))?.let { return it }
                         }
                     }
                     is JSONArray -> {
                         for (i in 0 until node.length()) {
-                            findAlbumBrowseId(node.opt(i))
-                            if (detectedBrowseId.isNotBlank()) return
+                            findMprebInNode(node.opt(i))?.let { return it }
                         }
                     }
                 }
+                return null
             }
-            findAlbumBrowseId(resp)
+
+            // 1. Prefer the currently selected panel item so Up Next items do not shadow the active song
+            fun findSelectedPanelBrowseId(node: Any?): String? {
+                when (node) {
+                    is JSONObject -> {
+                        val panel = node.optJSONObject("playlistPanelVideoRenderer")
+                        if (panel != null && panel.optBoolean("selected", false)) {
+                            findMprebInNode(panel)?.let { return it }
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            findSelectedPanelBrowseId(node.opt(keys.next()))?.let { return it }
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            findSelectedPanelBrowseId(node.opt(i))?.let { return it }
+                        }
+                    }
+                }
+                return null
+            }
+
+            detectedBrowseId = findSelectedPanelBrowseId(resp) ?: findMprebInNode(resp).orEmpty()
             if (detectedBrowseId.isNotBlank()) {
                 return@withContext fetchAlbumRelease(detectedBrowseId)
             }
@@ -1126,6 +1144,54 @@ object YouTubeSyncEngine {
             android.util.Log.w("YouTubeSyncEngine", "resolveTrackAlbumFromInnerTube failed: ${e.message}")
         }
         null
+    }
+
+    /**
+     * Searches YouTube Music Songs for [query] and extracts canonical album `MPREb_` browseIds
+     * from matching song rows' flexColumn album metadata.
+     */
+    suspend fun searchSongAlbumBrowseIds(query: String): List<String> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val found = LinkedHashSet<String>()
+        try {
+            val payload = JSONObject().apply {
+                put("context", buildMusicContext())
+                put("query", query)
+                put("params", "EgWKAQIIAWoKEAMQBBAJEAoQBQ==")
+            }
+            val resp = callInnerTubeMusic("search", payload) ?: return@withContext emptyList()
+            val shelves = resp.optJSONObject("contents")
+                ?.optJSONObject("tabbedSearchResultsRenderer")
+                ?.optJSONArray("tabs")?.optJSONObject(0)
+                ?.optJSONObject("tabRenderer")?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")?.optJSONArray("contents")
+            if (shelves != null) {
+                for (s in 0 until shelves.length()) {
+                    val items = shelves.optJSONObject(s)?.optJSONObject("musicShelfRenderer")?.optJSONArray("contents") ?: continue
+                    for (i in 0 until minOf(items.length(), 8)) {
+                        val mr = items.optJSONObject(i)?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+                        val cols = mr.optJSONArray("flexColumns") ?: continue
+                        for (c in 0 until cols.length()) {
+                            val runs = cols.optJSONObject(c)
+                                ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                                ?.optJSONObject("text")?.optJSONArray("runs") ?: continue
+                            for (r in 0 until runs.length()) {
+                                val bid = runs.optJSONObject(r)
+                                    ?.optJSONObject("navigationEndpoint")
+                                    ?.optJSONObject("browseEndpoint")
+                                    ?.optString("browseId", "").orEmpty()
+                                if (bid.startsWith("MPREb_")) {
+                                    found.add(bid)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("YouTubeSyncEngine", "searchSongAlbumBrowseIds failed: ${e.message}")
+        }
+        found.toList()
     }
 
     /**
@@ -1209,7 +1275,27 @@ object YouTubeSyncEngine {
             findHeader(resp)
 
             val rawTracks = mutableListOf<VideoItem>()
-            extractVideosRecursively(resp, rawTracks)
+            // Extract primary album shelf first so carousel recommendations ("Other versions") are excluded
+            val twoColShelf = resp.optJSONObject("contents")
+                ?.optJSONObject("twoColumnBrowseResultsRenderer")
+                ?.optJSONObject("secondaryContents")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents")?.optJSONObject(0)
+                ?.optJSONObject("musicShelfRenderer")
+            val singleColShelf = resp.optJSONObject("contents")
+                ?.optJSONObject("singleColumnBrowseResultsRenderer")
+                ?.optJSONArray("tabs")?.optJSONObject(0)
+                ?.optJSONObject("tabRenderer")?.optJSONObject("content")
+                ?.optJSONObject("sectionListRenderer")
+                ?.optJSONArray("contents")?.optJSONObject(0)
+                ?.optJSONObject("musicShelfRenderer")
+            val primaryShelf = twoColShelf ?: singleColShelf
+            if (primaryShelf != null) {
+                extractVideosRecursively(primaryShelf, rawTracks)
+            }
+            if (rawTracks.isEmpty()) {
+                extractVideosRecursively(resp, rawTracks)
+            }
             val tracks = rawTracks.distinctBy { it.id }.map { trk ->
                 val needsCover = trk.thumbnailUrl.contains("hqdefault") || trk.thumbnailUrl.isBlank()
                 val enrichedCover = if (needsCover && headerCover.isNotBlank()) headerCover else trk.thumbnailUrl
@@ -1833,21 +1919,37 @@ object YouTubeSyncEngine {
                 val artistPart = runs.optJSONObject(0)?.optString("text")?.trim() ?: ""
                 if (artistPart.isNotBlank()) artist = artistPart
                 for (i in 1 until runs.length()) {
-                    val t = runs.optJSONObject(i)?.optString("text")?.trim() ?: ""
-                    if (t.contains("plays", ignoreCase = true) || t.contains("views", ignoreCase = true)) {
+                    val runObj = runs.optJSONObject(i) ?: continue
+                    val t = runObj.optString("text").trim()
+                    val browseId = runObj.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty()
+                    val pageType = runObj.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("browseEndpoint")
+                        ?.optJSONObject("browseEndpointContextSupportedConfigs")
+                        ?.optJSONObject("browseEndpointContextMusicConfig")
+                        ?.optString("pageType", "").orEmpty()
+                    if (browseId.startsWith("MPREb_") || pageType == "MUSIC_PAGE_TYPE_ALBUM") {
+                        if (t.isNotBlank()) album = t
+                    } else if (t.contains("plays", ignoreCase = true) || t.contains("views", ignoreCase = true)) {
                         views = t
                     }
                 }
             }
         }
-        if (flexCols != null && flexCols.length() > 2) {
+        if (flexCols != null && flexCols.length() > 2 && album == "Single") {
             val runs = flexCols.optJSONObject(2)
                 ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                 ?.optJSONObject("text")
                 ?.optJSONArray("runs")
             if (runs != null && runs.length() > 0) {
-                val albumPart = runs.optJSONObject(0)?.optString("text")?.trim() ?: ""
-                if (albumPart.isNotBlank()) album = albumPart
+                val col2Text = runs.optJSONObject(0)?.optString("text")?.trim() ?: ""
+                val col2Bid = runs.optJSONObject(0)?.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty()
+                if (col2Bid.startsWith("MPREb_") || (col2Text.isNotBlank() && !col2Text.contains("plays", ignoreCase = true) && !col2Text.contains("views", ignoreCase = true))) {
+                    album = col2Text
+                } else if (col2Text.contains("plays", ignoreCase = true) || col2Text.contains("views", ignoreCase = true)) {
+                    views = col2Text
+                }
             }
         }
 

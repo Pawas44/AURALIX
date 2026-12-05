@@ -806,7 +806,7 @@ class YouTubeSyncEngine: ObservableObject {
         ]
         guard let resp = await callInnerTubeMusic(endpoint: "next", payload: payload) else { return nil }
 
-        func findAlbumBrowseId(_ node: Any) -> String? {
+        func findMprebInNode(_ node: Any) -> String? {
             if let dict = node as? [String: Any] {
                 if let be = dict["browseEndpoint"] as? [String: Any],
                    let bid = be["browseId"] as? String,
@@ -814,20 +814,76 @@ class YouTubeSyncEngine: ObservableObject {
                     return bid
                 }
                 for value in dict.values {
-                    if let found = findAlbumBrowseId(value) { return found }
+                    if let found = findMprebInNode(value) { return found }
                 }
             } else if let arr = node as? [Any] {
                 for item in arr {
-                    if let found = findAlbumBrowseId(item) { return found }
+                    if let found = findMprebInNode(item) { return found }
                 }
             }
             return nil
         }
 
-        if let bid = findAlbumBrowseId(resp) {
+        func findSelectedPanelBrowseId(_ node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if let panel = dict["playlistPanelVideoRenderer"] as? [String: Any],
+                   (panel["selected"] as? Bool) == true,
+                   let bid = findMprebInNode(panel) {
+                    return bid
+                }
+                for value in dict.values {
+                    if let found = findSelectedPanelBrowseId(value) { return found }
+                }
+            } else if let arr = node as? [Any] {
+                for item in arr {
+                    if let found = findSelectedPanelBrowseId(item) { return found }
+                }
+            }
+            return nil
+        }
+
+        if let bid = findSelectedPanelBrowseId(resp) ?? findMprebInNode(resp) {
             return await fetchAlbumRelease(browseId: bid)
         }
         return nil
+    }
+
+    func searchSongAlbumBrowseIds(query: String) async -> [String] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let payload: [String: Any] = [
+            "context": buildMusicContext(),
+            "query": trimmed,
+            "params": "EgWKAQIIAWoKEAMQBBAJEAoQBQ=="
+        ]
+        guard let resp = await callInnerTubeMusic(endpoint: "search", payload: payload) else { return [] }
+        let contents = resp["contents"] as? [String: Any]
+        let tabbed = contents?["tabbedSearchResultsRenderer"] as? [String: Any]
+        let tabs = tabbed?["tabs"] as? [[String: Any]]
+        let tab0 = tabs?.first?["tabRenderer"] as? [String: Any]
+        let tabContent = tab0?["content"] as? [String: Any]
+        let shelves = (tabContent?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
+
+        var seen = Set<String>()
+        var result: [String] = []
+        for shelf in shelves {
+            let items = (shelf["musicShelfRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
+            for item in items.prefix(8) {
+                guard let mr = item["musicResponsiveListItemRenderer"] as? [String: Any],
+                      let cols = mr["flexColumns"] as? [[String: Any]] else { continue }
+                for col in cols {
+                    let runs = ((col["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] ?? []
+                    for r in runs {
+                        if let bid = ((r["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String,
+                           bid.hasPrefix("MPREb_"),
+                           seen.insert(bid).inserted {
+                            result.append(bid)
+                        }
+                    }
+                }
+            }
+        }
+        return result
     }
 
     func fetchAlbumRelease(browseId: String) async -> AlbumItem? {
@@ -837,8 +893,10 @@ class YouTubeSyncEngine: ObservableObject {
             "context": buildMusicContext(),
             "browseId": effectiveBrowse
         ]
-        let resp = await callInnerTubeMusic(endpoint: "browse", payload: payload)
-            ?? await callInnerTube(endpoint: "browse", payload: payload)
+        var resp = await callInnerTubeMusic(endpoint: "browse", payload: payload)
+        if resp == nil {
+            resp = await callInnerTube(endpoint: "browse", payload: payload)
+        }
         guard let json = resp else { return nil }
 
         var headerTitle = ""
@@ -904,7 +962,17 @@ class YouTubeSyncEngine: ObservableObject {
         _ = findHeader(json)
 
         var rawTracks: [VideoItem] = []
-        Self.extractVideosRecursively(json, into: &rawTracks)
+        let contentsNode = json["contents"] as? [String: Any]
+        let twoColShelf = (((((contentsNode?["twoColumnBrowseResultsRenderer"] as? [String: Any])?["secondaryContents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])?.first)?["musicShelfRenderer"] as? [String: Any]
+        let singleTabs = (contentsNode?["singleColumnBrowseResultsRenderer"] as? [String: Any])?["tabs"] as? [[String: Any]]
+        let singleTabContent = (singleTabs?.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any]
+        let singleColShelf = (((singleTabContent?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])?.first)?["musicShelfRenderer"] as? [String: Any]
+        if let primaryShelf = twoColShelf ?? singleColShelf {
+            Self.extractVideosRecursively(primaryShelf, into: &rawTracks)
+        }
+        if rawTracks.isEmpty {
+            Self.extractVideosRecursively(json, into: &rawTracks)
+        }
         let tracks: [VideoItem] = Self.distinctVideos(rawTracks).map { trk in
             var copy = trk
             let needsCover = copy.thumbnailUrl.isEmpty || copy.thumbnailUrl.contains("hqdefault")
@@ -1224,6 +1292,7 @@ class YouTubeSyncEngine: ObservableObject {
 
     static func extractVideosRecursively(_ obj: Any, into outList: inout [VideoItem]) {
         if let dict = obj as? [String: Any] {
+            if let mr = dict["musicResponsiveListItemRenderer"] as? [String: Any], let parsed = parseMusicResponsiveListItemRenderer(mr) { outList.append(parsed) }
             if let cr = dict["channelRenderer"] as? [String: Any], let parsed = parseChannelRenderer(cr) { outList.append(parsed) }
             if let lvm = dict["lockupViewModel"] as? [String: Any], let parsed = parseLockupViewModel(lvm) { outList.append(parsed) }
             if let vr = dict["videoRenderer"] as? [String: Any], let parsed = parseVideoRenderer(vr) { outList.append(parsed) }
@@ -1433,15 +1502,27 @@ class YouTubeSyncEngine: ObservableObject {
                 artist = a.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             for r in runs.dropFirst() {
-                if let t = r["text"] as? String, (t.localizedCaseInsensitiveContains("plays") || t.localizedCaseInsensitiveContains("views")) {
-                    views = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                let t = (r["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let be = (r["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+                let bid = be?["browseId"] as? String ?? ""
+                let pageType = ((be?["browseEndpointContextSupportedConfigs"] as? [String: Any])?["browseEndpointContextMusicConfig"] as? [String: Any])?["pageType"] as? String ?? ""
+                if bid.hasPrefix("MPREb_") || pageType == "MUSIC_PAGE_TYPE_ALBUM" {
+                    if !t.isEmpty { album = t }
+                } else if t.localizedCaseInsensitiveContains("plays") || t.localizedCaseInsensitiveContains("views") {
+                    views = t
                 }
             }
         }
-        if flexCols.count > 2,
+        if flexCols.count > 2 && album == "Single",
            let runs = ((flexCols[2]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]],
-           let alb = runs.first?["text"] as? String, !alb.isEmpty {
-            album = alb.trimmingCharacters(in: .whitespacesAndNewlines)
+           let col2Text = runs.first?["text"] as? String, !col2Text.isEmpty {
+            let trimmedCol2 = col2Text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let bid = ((runs.first?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String ?? ""
+            if bid.hasPrefix("MPREb_") || (!trimmedCol2.localizedCaseInsensitiveContains("plays") && !trimmedCol2.localizedCaseInsensitiveContains("views")) {
+                album = trimmedCol2
+            } else if trimmedCol2.localizedCaseInsensitiveContains("plays") || trimmedCol2.localizedCaseInsensitiveContains("views") {
+                views = trimmedCol2
+            }
         }
 
         var thumb = "https://img.youtube.com/vi/\(vid)/hqdefault.jpg"

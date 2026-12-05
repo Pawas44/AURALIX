@@ -1098,44 +1098,15 @@ fun MusicPlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        if (showInPlayerLyrics) Color(0xFF22D3EE).copy(alpha = 0.24f)
-                        else Color.White.copy(alpha = 0.14f)
-                    )
-                    .border(
-                        0.8.dp,
-                        if (showInPlayerLyrics) Color(0xFF22D3EE).copy(alpha = 0.6f)
-                        else Color.White.copy(alpha = 0.14f),
-                        RoundedCornerShape(16.dp)
-                    )
-                    .clickable { showInPlayerLyrics = !showInPlayerLyrics }
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Lyrics",
-                    color = if (showInPlayerLyrics) Color(0xFF67E8F9) else Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
             IconButton(
                 onClick = { showAddToPlaylistSheet = true },
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.PlaylistAdd,
                     contentDescription = "Add to playlist",
                     tint = Color.White,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
@@ -1143,25 +1114,41 @@ fun MusicPlayerScreen(
                 onClick = {
                     com.videoguard.app.data.UserDataRepository.startDownload(context, track)
                 },
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = if (isTrackDownloaded) Icons.Filled.CheckCircle else Icons.Default.Download,
                     contentDescription = "Download Song",
-                    tint = if (isTrackDownloaded) Color(0xFF22D3EE) else Color.White,
-                    modifier = Modifier.size(18.dp)
+                    tint = if (isTrackDownloaded) YTMusicRedAccent else Color.White,
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
+            // Music / Lyrics Toggle Button
+            IconButton(
+                onClick = {
+                    showInPlayerLyrics = !showInPlayerLyrics
+                },
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (showInPlayerLyrics) Color(0xFF1E3A5F) else Color.Transparent)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = "Lyrics view",
+                    tint = if (showInPlayerLyrics) Color(0xFF3EA6FF) else Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            // Like Button (New Heart icon preserved!)
             IconButton(
                 onClick = {
                     com.videoguard.app.data.UserDataRepository.toggleLiked(track)
                     if (isDisliked) isDisliked = false
                 },
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -1339,21 +1326,20 @@ fun MusicPlayerScreen(
                 )
             }
 
-            // Sleek Frosted Glass Play/Pause Button (Amazon Music style)
+            // Big Modern Play/Pause Button with subtle ring
             Box(
                 modifier = Modifier
                     .size(68.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.22f))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                    .background(Color.White)
                     .clickable(onClick = onPlayPauseToggle),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp)
+                    tint = Color.Black,
+                    modifier = Modifier.size(38.dp)
                 )
             }
 

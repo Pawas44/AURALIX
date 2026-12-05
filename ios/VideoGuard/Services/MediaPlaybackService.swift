@@ -757,17 +757,21 @@ class MediaPlaybackService: ObservableObject {
 
             if isGoogleSignedIn && !isSpotifyConnected {
                 // Google-signed-in only: strictly YouTube Music tracks
-                let ytPool = (
-                    smartFeed.recommendedForYou +
-                    smartFeed.madeForYou +
-                    smartFeed.discoverWeekly +
-                    smartFeed.trendingInFavouriteGenres +
-                    smartFeed.hiddenGems +
-                    (smartFeed.becauseYouListenedTo?.tracks ?? []) +
-                    smartFeed.dailyMixes.flatMap { $0.tracks } +
-                    syncFeed.quickPicks +
-                    syncFeed.listenAgain
-                ).filter {
+                var ytCombined: [VideoItem] = []
+                ytCombined.append(contentsOf: smartFeed.recommendedForYou)
+                ytCombined.append(contentsOf: smartFeed.madeForYou)
+                ytCombined.append(contentsOf: smartFeed.discoverWeekly)
+                ytCombined.append(contentsOf: smartFeed.trendingInFavouriteGenres)
+                ytCombined.append(contentsOf: smartFeed.hiddenGems)
+                if let becauseTracks = smartFeed.becauseYouListenedTo?.tracks {
+                    ytCombined.append(contentsOf: becauseTracks)
+                }
+                for mix in smartFeed.dailyMixes {
+                    ytCombined.append(contentsOf: mix.tracks)
+                }
+                ytCombined.append(contentsOf: syncFeed.quickPicks)
+                ytCombined.append(contentsOf: syncFeed.listenAgain)
+                let ytPool = ytCombined.filter {
                     $0.album.caseInsensitiveCompare("Spotify") != .orderedSame &&
                     $0.views.caseInsensitiveCompare("Spotify") != .orderedSame
                 }

@@ -218,72 +218,56 @@ struct MusicPlayerView: View {
 
                     Spacer(minLength: 8)
 
-                    // Frosted Lyrics Pill + Compact Utility Buttons (Add, Download)
+                    // Title & Action Icons Section (PlaylistAdd, Download, Lyrics, Like)
                     HStack(spacing: 10) {
-                        Button(action: {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                showInPlayerLyrics.toggle()
-                            }
-                        }) {
-                            Text("Lyrics")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(showInPlayerLyrics ? Color(hex: 0x22D3EE) : .white)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 7)
-                                .background(showInPlayerLyrics ? Color(hex: 0x22D3EE).opacity(0.18) : Color.white.opacity(0.15))
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(showInPlayerLyrics ? Color(hex: 0x22D3EE).opacity(0.45) : Color.white.opacity(0.10), lineWidth: 1)
-                                )
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(track.title)
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+
+                            Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                .font(.system(size: 14))
+                                .foregroundColor(Color(hex: 0xAAAAAA))
+                                .lineLimit(1)
                         }
 
                         Spacer()
 
                         Button(action: { activeSheet = .addToPlaylist }) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .semibold))
+                            Image(systemName: "plus.circle")
+                                .font(.system(size: 20))
                                 .foregroundColor(.white)
-                                .frame(width: 32, height: 32)
-                                .background(Color.white.opacity(0.13))
-                                .clipShape(Circle())
+                                .frame(width: 34, height: 34)
                         }
 
                         Button(action: {
                             userData.startDownload(video: track)
                         }) {
-                            Image(systemName: userData.isDownloaded(id: track.id) ? "checkmark" : "arrow.down")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(userData.isDownloaded(id: track.id) ? Color(hex: 0x22D3EE) : .white)
-                                .frame(width: 32, height: 32)
-                                .background(userData.isDownloaded(id: track.id) ? Color(hex: 0x22D3EE).opacity(0.18) : Color.white.opacity(0.13))
+                            Image(systemName: userData.isDownloaded(id: track.id) ? "checkmark.circle.fill" : "arrow.down.circle")
+                                .font(.system(size: 20))
+                                .foregroundColor(userData.isDownloaded(id: track.id) ? AppTheme.ytMusicRedAccent : .white)
+                                .frame(width: 34, height: 34)
+                        }
+
+                        Button(action: {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                showInPlayerLyrics.toggle()
+                            }
+                        }) {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundColor(showInPlayerLyrics ? Color(hex: 0x3EA6FF) : .white)
+                                .frame(width: 34, height: 34)
+                                .background(showInPlayerLyrics ? Color(hex: 0x1E3A5F) : Color.clear)
                                 .clipShape(Circle())
                         }
-                    }
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 10)
-
-                    // Title, Artist & Favorite Heart Row
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(track.title)
-                                .font(.system(size: 21, weight: .bold))
-                                .foregroundColor(.white)
-                                .lineLimit(1)
-
-                            Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(Color.white.opacity(0.75))
-                                .lineLimit(1)
-                        }
-
-                        Spacer()
 
                         Button(action: { userData.toggleLike(track) }) {
                             Image(systemName: userData.isLiked(track.id) ? "heart.fill" : "heart")
-                                .font(.system(size: 22, weight: .medium))
+                                .font(.system(size: 20, weight: .medium))
                                 .foregroundColor(userData.isLiked(track.id) ? Color(hex: 0x22D3EE) : .white)
-                                .frame(width: 38, height: 38)
+                                .frame(width: 34, height: 34)
                         }
                     }
                     .padding(.horizontal, 22)
@@ -734,15 +718,12 @@ struct MusicPlayerView: View {
             Button(action: onPlayPauseToggle) {
                 ZStack {
                     Circle()
-                        .fill(Color.white.opacity(0.18))
-                        .frame(width: 66, height: 66)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                        )
+                        .fill(Color.white)
+                        .frame(width: 64, height: 64)
+                        .shadow(color: Color.black.opacity(0.35), radius: 8, x: 0, y: 4)
                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 27, weight: .semibold))
-                        .foregroundColor(.white)
+                        .font(.system(size: 28))
+                        .foregroundColor(.black)
                 }
             }
 
