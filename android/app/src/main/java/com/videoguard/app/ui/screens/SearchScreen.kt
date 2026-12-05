@@ -183,16 +183,12 @@ fun SearchScreen(
                         YouTubeSearchEngine.searchVideos(targetQuery, isMusicOnly = isMusic, page = 0)
                     }
                 }
-                val expansionQuery = if (category == "All" || category == "Songs") {
-                    com.videoguard.app.recommendation.RecommendationEngine.getPersonalizedSearchExpansionQuery(trimmed, isMusic)
-                } else null
-                val tasteJob = expansionQuery?.let { eq ->
-                    coroutineScope.async {
-                        YouTubeSearchEngine.searchVideos(eq, isMusicOnly = isMusic, page = 0).take(5)
-                    }
-                }
                 val rawPrimary = primaryJob.await()
-                val rawTaste = tasteJob?.await().orEmpty()
+                val rawTaste = if ((category == "All" || category == "Songs") && rawPrimary.size < 4) {
+                    com.videoguard.app.recommendation.RecommendationEngine.getPersonalizedSearchExpansionQuery(trimmed, isMusic)?.let { eq ->
+                        YouTubeSearchEngine.searchVideos(eq, isMusicOnly = isMusic, page = 0).take(4)
+                    }.orEmpty()
+                } else emptyList()
                 val combined = (rawPrimary + rawTaste).distinctBy { it.id }
                 val tuned = if (category == "Videos") {
                     combined

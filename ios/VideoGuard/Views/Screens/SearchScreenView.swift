@@ -649,23 +649,16 @@ struct SearchScreenView: View {
 
         Task {
             let isMusic = appMode == .youtubeMusic
-            async let primaryTask = YouTubeSearchEngine.searchVideos(
+            let primaryResults = await YouTubeSearchEngine.searchVideos(
                 query: trimmed,
                 isMusicOnly: isMusic,
                 page: 0
             )
-            let expansionQuery = await RecommendationEngine.shared.getPersonalizedSearchExpansionQuery(
-                query: trimmed,
-                isMusicOnly: isMusic
-            )
-            async let tasteTask: [VideoItem] = {
-                guard let eq = expansionQuery else { return [] }
-                let extra = await YouTubeSearchEngine.searchVideos(query: eq, isMusicOnly: isMusic, page: 0)
-                return Array(extra.prefix(5))
-            }()
-
-            let primaryResults = await primaryTask
-            let tasteResults = await tasteTask
+            var tasteResults: [VideoItem] = []
+            if primaryResults.count < 4,
+               let eq = await RecommendationEngine.shared.getPersonalizedSearchExpansionQuery(query: trimmed, isMusicOnly: isMusic) {
+                tasteResults = Array((await YouTubeSearchEngine.searchVideos(query: eq, isMusicOnly: isMusic, page: 0)).prefix(4))
+            }
             var seenCombined = Set<String>()
             let combined = (primaryResults + tasteResults).filter { seenCombined.insert($0.id).inserted }
             let tunedResults = await RecommendationEngine.shared.tuneSearchResultsForUser(

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -89,46 +90,60 @@ fun MainScreen() {
     var showGoogleAuthDialog by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
-    var playerDragOffsetY by remember { mutableFloatStateOf(0f) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val screenWidthDp = configuration.screenWidthDp.dp
+    val screenHeightDp = configuration.screenHeightDp.dp
+    val screenHeightPx = with(density) { screenHeightDp.toPx() }.coerceAtLeast(1f)
+    val maxPlayerDragPx = (screenHeightPx * 0.72f).coerceAtLeast(300f)
 
-    val onSwipeDownDelta: (Float) -> Unit = { delta ->
-        playerDragOffsetY = (playerDragOffsetY + delta).coerceAtLeast(0f)
-    }
+    // Continuous 0f (docked mini-player) -> 1f (expanded full player) shared-transition driver
+    val playerExpandFraction = remember { Animatable(0f) }
+    var isDraggingPlayer by remember { mutableStateOf(false) }
 
-    val onSwipeDownRelease: (Float) -> Unit = { velocityY ->
-        val threshold = with(density) { 80.dp.toPx() }
-        val currentVal = playerDragOffsetY
-        val shouldDismiss = currentVal > threshold || velocityY > 600f
-        coroutineScope.launch {
-            if (shouldDismiss) {
-                isPlayerExpanded = false
-                val anim = Animatable(currentVal)
-                anim.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(180, easing = FastOutSlowInEasing)
-                ) {
-                    playerDragOffsetY = value
-                }
-            } else {
-                val anim = Animatable(currentVal)
-                anim.animateTo(
-                    targetValue = 0f,
-                    initialVelocity = velocityY,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                ) {
-                    playerDragOffsetY = value
-                }
-            }
+    LaunchedEffect(isPlayerExpanded, currentVideo?.id) {
+        if (currentVideo == null) {
+            isPlayerExpanded = false
+            playerExpandFraction.snapTo(0f)
+        } else if (!isDraggingPlayer) {
+            playerExpandFraction.animateTo(
+                targetValue = if (isPlayerExpanded) 1f else 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
         }
     }
 
+    val snapPlayerTo: (Boolean, Float) -> Unit = { expand, velocityY ->
+        isDraggingPlayer = false
+        isPlayerExpanded = expand
+        coroutineScope.launch {
+            playerExpandFraction.animateTo(
+                targetValue = if (expand) 1f else 0f,
+                initialVelocity = if (expand) (-velocityY / maxPlayerDragPx) else (-velocityY / maxPlayerDragPx),
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val onSwipeDownDelta: (Float) -> Unit = { delta ->
+        isDraggingPlayer = true
+        val next = (playerExpandFraction.value - (delta / maxPlayerDragPx)).coerceIn(0f, 1f)
+        coroutineScope.launch { playerExpandFraction.snapTo(next) }
+    }
+
+    val onSwipeDownRelease: (Float) -> Unit = { velocityY ->
+        val shouldDismiss = velocityY > 550f || playerExpandFraction.value < 0.74f
+        snapPlayerTo(!shouldDismiss, velocityY)
+    }
+
     val collapsePlayerWithAnimation: () -> Unit = {
-        playerDragOffsetY = 0f
-        isPlayerExpanded = false
+        snapPlayerTo(false, 0f)
     }
 
     // Synchronize window system bars & screen orientation with isFullscreen
@@ -283,10 +298,12 @@ fun MainScreen() {
             }
         }
 
-        val showVideoInYT = isPlayerExpanded && appMode == AppMode.YOUTUBE
+        val p = playerExpandFraction.value
+        val showVideoInYT = isPlayerExpanded && appMode == AppMode.YOUTUBE && p > 0.35f
 
-        // Persistent Audio & Video Player Engine (Stays alive across all navigations & backgrounding!)
-        if (currentVideo != null && currentVideo!!.id.length == 11 && !currentVideo!!.id.startsWith("spotify_")) {
+        // Persistent Pre-Warmed Audio & Video Player Engine (always stays alive across offline/online & screen state!)
+        run {
+            val activePlayerId = currentVideo?.id?.takeIf { it.length == 11 && !it.startsWith("spotify_") }.orEmpty()
             val playerModifier = when {
                 isFullscreen -> Modifier
                     .fillMaxSize()
@@ -297,13 +314,9 @@ fun MainScreen() {
                     .statusBarsPadding()
                     .aspectRatio(16f / 9f)
                     .zIndex(15f)
-                    .offset { IntOffset(0, playerDragOffsetY.roundToInt().coerceAtLeast(0)) }
                     .graphicsLayer {
-                        val progress = (playerDragOffsetY / 1000f).coerceIn(0f, 1f)
-                        scaleX = 1f - (progress * 0.12f)
-                        scaleY = 1f - (progress * 0.12f)
-                        shape = RoundedCornerShape((progress * 18).dp)
-                        clip = true
+                        translationY = (1f - p) * screenHeightPx
+                        alpha = ((p - 0.15f) / 0.45f).coerceIn(0f, 1f)
                     }
                 else -> Modifier
                     .fillMaxWidth()
@@ -313,38 +326,36 @@ fun MainScreen() {
                     .zIndex(-100f)
             }
 
-            if (!PlaybackController.isOfflineModeActive) {
-                Box(modifier = playerModifier) {
-                    YouTubeVideoPlayer(
-                        videoId = currentVideo!!.id,
+            Box(modifier = playerModifier) {
+                YouTubeVideoPlayer(
+                    videoId = activePlayerId,
+                    isPlaying = isPlaying && !PlaybackController.isOfflineModeActive,
+                    isVisible = isFullscreen || showVideoInYT,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (showVideoInYT && currentVideo != null) {
+                    PlayerControlsOverlay(
                         isPlaying = isPlaying,
-                        isVisible = isFullscreen || showVideoInYT,
+                        currentTime = currentTime,
+                        duration = duration,
+                        onPlayPauseToggle = { PlaybackController.togglePlayPause() },
+                        onNext = { PlaybackController.nextTrack() },
+                        onPrev = { PlaybackController.prevTrack() },
+                        onSeekBy = { PlaybackController.seekBy(it) },
+                        onSeekTo = { PlaybackController.seekTo(it) },
+                        onCollapse = {
+                            if (isFullscreen) {
+                                isFullscreen = false
+                            } else {
+                                collapsePlayerWithAnimation()
+                            }
+                        },
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        onSwipeDownDelta = onSwipeDownDelta,
+                        onSwipeDownRelease = onSwipeDownRelease,
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (showVideoInYT) {
-                        PlayerControlsOverlay(
-                            isPlaying = isPlaying,
-                            currentTime = currentTime,
-                            duration = duration,
-                            onPlayPauseToggle = { PlaybackController.togglePlayPause() },
-                            onNext = { PlaybackController.nextTrack() },
-                            onPrev = { PlaybackController.prevTrack() },
-                            onSeekBy = { PlaybackController.seekBy(it) },
-                            onSeekTo = { PlaybackController.seekTo(it) },
-                            onCollapse = {
-                                if (isFullscreen) {
-                                    isFullscreen = false
-                                } else {
-                                    collapsePlayerWithAnimation()
-                                }
-                            },
-                            isFullscreen = isFullscreen,
-                            onToggleFullscreen = { isFullscreen = !isFullscreen },
-                            onSwipeDownDelta = onSwipeDownDelta,
-                            onSwipeDownRelease = onSwipeDownRelease,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
             }
         }
@@ -573,35 +584,64 @@ fun MainScreen() {
                 }
             }
 
-            // Mini Player Bar (docked directly above Bottom Nav when video is loaded)
-            if (currentVideo != null && (!isPlayerExpanded || playerDragOffsetY > 0f)) {
+            // Mini Player Bar with continuous upward drag-to-expand + Phase 1 fade
+            if (currentVideo != null && p < 0.95f) {
+                val miniPhase1 = (1f - (p / 0.35f)).coerceIn(0f, 1f)
+                val morphActive = appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f
+                var miniDragDeltaLast by remember { mutableFloatStateOf(0f) }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .pointerInput(currentVideo?.id) {
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    isDraggingPlayer = true
+                                    miniDragDeltaLast = 0f
+                                },
+                                onVerticalDrag = { _, dragAmount: Float ->
+                                    miniDragDeltaLast = dragAmount
+                                    val next = (playerExpandFraction.value - (dragAmount / maxPlayerDragPx)).coerceIn(0f, 1f)
+                                    coroutineScope.launch { playerExpandFraction.snapTo(next) }
+                                },
+                                onDragEnd = {
+                                    val shouldExpand = miniDragDeltaLast < -8f || playerExpandFraction.value > 0.25f
+                                    snapPlayerTo(shouldExpand, if (miniDragDeltaLast < -8f) -1200f else 400f)
+                                },
+                                onDragCancel = {
+                                    snapPlayerTo(playerExpandFraction.value > 0.35f, 0f)
+                                }
+                            )
+                        }
                         .graphicsLayer {
-                            alpha = if (isPlayerExpanded) {
-                                (playerDragOffsetY / 250f).coerceIn(0f, 1f)
-                            } else {
-                                1f
-                            }
+                            translationY = -p * 90f
+                            alpha = if (p <= 0.35f) 1f else (1f - ((p - 0.35f) / 0.25f)).coerceIn(0f, 1f)
                         }
                 ) {
                     MiniPlayerBar(
                         video = currentVideo,
                         isPlaying = isPlaying,
                         currentMode = appMode,
-                        onExpand = {
-                            playerDragOffsetY = 0f
-                            isPlayerExpanded = true
-                        },
+                        contentAlpha = miniPhase1,
+                        thumbAlpha = if (morphActive) 0f else miniPhase1,
+                        onExpand = { snapPlayerTo(true, 0f) },
                         onPlayPauseToggle = { PlaybackController.togglePlayPause() },
                         onClose = { PlaybackController.stop() }
                     )
                 }
             }
 
-            // Bottom Navigation Bar (Persistent at bottom for stable measurement)
-            BottomNavBar(
+            // Bottom Navigation Bar (Phase 1 GPU slide-down + fade during drag expansion; intact when docked)
+            val navPhase = (p / 0.35f).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY = navPhase * with(density) { 96.dp.toPx() }
+                        alpha = 1f - navPhase
+                    }
+            ) {
+                BottomNavBar(
                     currentMode = appMode,
                     selectedYTTab = selectedYTTab,
                     selectedMusicTab = selectedMusicTab,
@@ -703,39 +743,38 @@ fun MainScreen() {
                     }
                 )
             }
+        }
 
-        // Full Screen Player Overlay (Animated Slide/Fade with Fluid Gesture Settle)
-        AnimatedVisibility(
-            visible = isPlayerExpanded && currentVideo != null,
-            enter = slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            ) + fadeIn(animationSpec = tween(220)),
-            exit = slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = tween(220, easing = FastOutSlowInEasing)
-            ) + fadeOut(animationSpec = tween(180)),
-            modifier = Modifier
-                .fillMaxSize()
-                .zIndex(10f)
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() }
-                ) {}
-                .offset { IntOffset(0, playerDragOffsetY.roundToInt().coerceAtLeast(0)) }
-                .graphicsLayer {
-                    val progress = (playerDragOffsetY / 700f).coerceIn(0f, 1f)
-                    scaleX = 1f - (progress * 0.12f)
-                    scaleY = 1f - (progress * 0.12f)
-                    shape = RoundedCornerShape((progress * 28).dp)
-                    clip = true
-                    alpha = 1f - (progress * 0.35f)
-                }
-        ) {
-            currentVideo?.let { video ->
+        // Phase 3: Full Screen Player Overlay (continuous GPU interpolation + dynamic artwork ambient gradient)
+        if (p > 0.015f && currentVideo != null) {
+            val video = currentVideo!!
+            val ambientPrimary = remember(video.id) {
+                com.videoguard.app.ui.theme.ArtworkColorExtractor.getPaletteSync(video).primary
+            }
+            val phase3Alpha = ((p - 0.14f) / 0.45f).coerceIn(0f, 1f)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(10f)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colors = listOf(
+                                ambientPrimary.copy(alpha = 0.28f * phase3Alpha),
+                                Color(0xFF0A0A0E).copy(alpha = phase3Alpha),
+                                Color(0xFF050507).copy(alpha = phase3Alpha)
+                            )
+                        )
+                    )
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() }
+                    ) {}
+                    .graphicsLayer {
+                        translationY = (1f - p) * screenHeightPx
+                        alpha = phase3Alpha
+                    }
+            ) {
                 when (appMode) {
                     AppMode.YOUTUBE -> {
                         VideoDetailScreen(
@@ -752,7 +791,7 @@ fun MainScreen() {
                             },
                             onChannelClick = { chVideo ->
                                 activeChannelVideo = chVideo
-                                isPlayerExpanded = false
+                                snapPlayerTo(false, 0f)
                             },
                             onNextTrack = { PlaybackController.nextTrack() },
                             onPrevTrack = { PlaybackController.prevTrack() },
@@ -788,18 +827,49 @@ fun MainScreen() {
                             onSwipeDownRelease = onSwipeDownRelease,
                             onChannelClick = { chVideo ->
                                 activeChannelVideo = chVideo
-                                isPlayerExpanded = false
+                                snapPlayerTo(false, 0f)
                             },
                             onAlbumClick = { albumPlaylist ->
                                 activePlaylist = albumPlaylist
                                 reopenPlayerOnAlbumBack = true
-                                isPlayerExpanded = false
+                                snapPlayerTo(false, 0f)
                             },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
             }
+        }
+
+        // Phase 2: Shared Cover Art Morph (smooth 44dp mini thumbnail <-> centered ~300dp player cover)
+        if (currentVideo != null && appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f && p < 0.96f) {
+            val video = currentVideo!!
+            val miniSizePx = with(density) { 44.dp.toPx() }
+            val fullSizePx = with(density) { (screenWidthDp - 76.dp).coerceIn(220.dp, 360.dp).toPx() }
+            val curSizePx = androidx.compose.ui.util.lerp(miniSizePx, fullSizePx, p)
+            val startX = with(density) { 20.dp.toPx() }
+            val endX = with(density) { ((screenWidthDp.toPx() - fullSizePx) / 2f) }
+            val curX = androidx.compose.ui.util.lerp(startX, endX, p)
+            val startY = with(density) { (screenHeightDp - 142.dp).toPx() }
+            val endY = with(density) { (screenHeightDp * 0.16f).toPx() }
+            val curY = androidx.compose.ui.util.lerp(startY, endY, p)
+            val cornerDp = androidx.compose.ui.util.lerp(10f, 18f, p).dp
+            val morphAlpha = if (p > 0.88f) ((0.96f - p) / 0.08f).coerceIn(0f, 1f) else 1f
+
+            coil.compose.AsyncImage(
+                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
+                contentDescription = video.title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier
+                    .zIndex(25f)
+                    .graphicsLayer {
+                        translationX = curX
+                        translationY = curY
+                        alpha = morphAlpha
+                    }
+                    .size(with(density) { curSizePx.toDp() })
+                    .clip(RoundedCornerShape(cornerDp))
+            )
         }
 
         // Account Switcher Bottom Sheet

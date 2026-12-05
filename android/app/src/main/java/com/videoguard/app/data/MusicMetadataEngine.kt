@@ -253,17 +253,21 @@ object MusicMetadataEngine {
 
                 var score = if (candTitleKey == targetTitleKey) 100.0 else titleSim * 85.0
 
-                // Artist verification
+                // Artist verification (strict reject if primary artist clearly disagrees)
                 val candArtistKey = normalizeMatchKey(aName)
                 if (expectedArtists.isNotEmpty()) {
+                    val primaryExp = normalizeMatchKey(artistQuery)
                     val artistOverlapCount = expectedArtists.count { exp ->
                         candArtistKey.contains(exp) || exp.contains(candArtistKey)
                     }
-                    if (artistOverlapCount > 0) {
+                    val primaryMatched = primaryExp.isBlank() || candArtistKey.contains(primaryExp) || primaryExp.contains(candArtistKey)
+                    if (artistOverlapCount > 0 && primaryMatched) {
                         score += 45.0 * artistOverlapCount
-                    } else if (artistQuery.isNotBlank()) {
-                        // Wrong artist track with same title
-                        score -= 55.0
+                    } else if (artistOverlapCount > 0) {
+                        score += 18.0
+                    } else if (artistQuery.isNotBlank() && primaryExp.length >= 3) {
+                        // Wrong artist track with same title -> reject instead of attaching unrelated album
+                        continue
                     }
                 }
 
@@ -271,11 +275,12 @@ object MusicMetadataEngine {
                 val trackMs = obj.optLong("trackTimeMillis", 0L)
                 if (targetDurationSec > 10 && trackMs > 0L) {
                     val diff = kotlin.math.abs((trackMs / 1000L).toInt() - targetDurationSec)
+                    if (diff > 40 && artistQuery.isBlank()) continue
                     score += when {
                         diff <= 4 -> 28.0
                         diff <= 15 -> 16.0
                         diff <= 35 -> 0.0
-                        else -> -25.0
+                        else -> -35.0
                     }
                 }
 

@@ -302,7 +302,21 @@ struct YouTubeSearchEngine {
             return !seenRecordings.contains(recKey) || audioBucket.isEmpty
         }
 
-        var ordered = audioBucket + uniqueVideos
+        let qTokens = trimmed.lowercased().split(separator: " ").map { String($0) }.filter { $0.count >= 2 }
+        let qNorm = MusicMetadataEngine.shared.normalizeMatchKey(trimmed)
+        func queryMatchScore(_ trk: VideoItem) -> Double {
+            let tKey = MusicMetadataEngine.shared.normalizeMatchKey(trk.title)
+            let combined = "\(trk.title) \(trk.artist) \(trk.channelName) \(trk.album)".lowercased()
+            var s = 0.0
+            if tKey == qNorm || tKey.hasPrefix(qNorm) { s += 100.0 }
+            let matchedTokens = qTokens.filter { combined.contains($0) }.count
+            if !qTokens.isEmpty { s += (Double(matchedTokens) / Double(qTokens.count)) * 60.0 }
+            if trk.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" || trk.views.caseInsensitiveCompare("Song") == .orderedSame { s += 15.0 }
+            if trk.subscriberCount.caseInsensitiveCompare("Top Result") == .orderedSame { s += 12.0 }
+            return s
+        }
+
+        var ordered = audioBucket.sorted { queryMatchScore($0) > queryMatchScore($1) } + uniqueVideos
         let headCount = min(3, ordered.count)
         for i in 0..<headCount {
             if ordered[i].isMusicTrack && ordered[i].category != "Album" && ordered[i].views != "Video" {

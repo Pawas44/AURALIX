@@ -3,6 +3,7 @@
 package com.videoguard.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,22 +80,21 @@ fun YouTubeMusicScreen(
     var explanationTrack by remember { mutableStateOf<VideoItem?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var isRefreshing by remember { mutableStateOf(false) }
+    val currentTrack by com.videoguard.app.service.PlaybackController.currentTrack.collectAsState()
+    val isPlayerPlaying by com.videoguard.app.service.PlaybackController.isPlaying.collectAsState()
     val albumsList = remember(userPlaylists.size, userHistory.size) { AlbumDataRepository.getAllAlbums() }
-    val madeForYouList = remember(smartFeed.madeForYou) {
-        com.videoguard.app.recommendation.SongDeduplicationEngine.ensureNoConsecutiveDuplicates(
-            com.videoguard.app.recommendation.SongDeduplicationEngine.deduplicate(smartFeed.madeForYou)
-        )
-    }
 
-    // Initial load and updates on user history or Google/Spotify connection
+    // Initial load and updates on user history or Google/Spotify connection (concurrent for fast startup)
     LaunchedEffect(userHistory.size, userPlaylists.size, isSpotifyConnected, currentAccount?.id) {
         if (isSpotifyConnected && spotifyTasteTracks.isEmpty()) {
             coroutineScope.launch { SpotifyConnectEngine.syncAll() }
         }
         isRefreshing = true
-        YouTubeSyncEngine.fetchMusicHomeFeed(null)
-        RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
-        isRefreshing = false
+        coroutineScope.launch { YouTubeSyncEngine.fetchMusicHomeFeed(null) }
+        coroutineScope.launch {
+            RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
+            isRefreshing = false
+        }
     }
 
     val listState = rememberLazyListState()
@@ -193,11 +193,13 @@ fun YouTubeMusicScreen(
                                     } else if (song.album.isNotBlank() && !song.album.equals("Single", ignoreCase = true)) {
                                         " • ${song.album}"
                                     } else ""
+                                    val isActiveSong = currentTrack?.id == song.id
 
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (isActiveSong) Color.White.copy(alpha = 0.09f) else Color.Transparent)
                                             .combinedClickable(
                                                 onClick = { onTrackSelected(song, shelf.tracks) },
                                                 onLongClick = {
@@ -205,7 +207,7 @@ fun YouTubeMusicScreen(
                                                     longPressedTrack = song to shelf.tracks
                                                 }
                                             )
-                                            .padding(vertical = 2.dp),
+                                            .padding(horizontal = if (isActiveSong) 8.dp else 0.dp, vertical = if (isActiveSong) 6.dp else 2.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         com.videoguard.app.ui.components.DoubleTapLikeArtwork(
@@ -228,6 +230,58 @@ fun YouTubeMusicScreen(
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxSize()
                                             )
+                                            if (isActiveSong) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(Color.Black.copy(alpha = 0.45f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val eqInf = androidx.compose.animation.core.rememberInfiniteTransition(label = "mix_eq_${song.id}")
+                                                    val b1 by eqInf.animateFloat(
+                                                        initialValue = 0.35f,
+                                                        targetValue = if (isPlayerPlaying) 1f else 0.4f,
+                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                                            androidx.compose.animation.core.tween(380),
+                                                            androidx.compose.animation.core.RepeatMode.Reverse
+                                                        ),
+                                                        label = "b1"
+                                                    )
+                                                    val b2 by eqInf.animateFloat(
+                                                        initialValue = 0.9f,
+                                                        targetValue = if (isPlayerPlaying) 0.3f else 0.65f,
+                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                                            androidx.compose.animation.core.tween(440),
+                                                            androidx.compose.animation.core.RepeatMode.Reverse
+                                                        ),
+                                                        label = "b2"
+                                                    )
+                                                    val b3 by eqInf.animateFloat(
+                                                        initialValue = 0.45f,
+                                                        targetValue = if (isPlayerPlaying) 0.95f else 0.5f,
+                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                                                            androidx.compose.animation.core.tween(340),
+                                                            androidx.compose.animation.core.RepeatMode.Reverse
+                                                        ),
+                                                        label = "b3"
+                                                    )
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                                                        verticalAlignment = Alignment.Bottom,
+                                                        modifier = Modifier.height(14.dp)
+                                                    ) {
+                                                        listOf(b1, b2, b3).forEach { frac ->
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .width(3.dp)
+                                                                    .fillMaxHeight(frac)
+                                                                    .clip(RoundedCornerShape(1.5.dp))
+                                                                    .background(Color.White)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -237,14 +291,14 @@ fun YouTubeMusicScreen(
                                                 text = song.title,
                                                 color = Color.White,
                                                 fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = if (isActiveSong) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = "$displayArtist$metaSuffix",
-                                                color = Color(0xFF9E9E9E),
+                                                color = if (isActiveSong) Color.White.copy(alpha = 0.78f) else Color(0xFF9E9E9E),
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -269,115 +323,6 @@ fun YouTubeMusicScreen(
                     }
                 }
             }
-        }
-
-        // Section 1: Made For You (Personalized Quick Picks - strictly deduplicated)
-        item {
-            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "MADE FOR YOU",
-                            color = Color(0xFF909090),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Text(
-                            text = "Made For You",
-                            color = Color.White,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .border(1.dp, LiquidGlassDefaults.BorderSpecular, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    if (!isRefreshing) {
-                                        coroutineScope.launch {
-                                            isRefreshing = true
-                                            YouTubeSyncEngine.fetchMusicHomeFeed(null)
-                                            RecommendationEngine.refreshHomeFeed(null, forceRefresh = true)
-                                            isRefreshing = false
-                                            Toast.makeText(context, "Recommendations refreshed with new songs", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isRefreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = Color.White,
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = "Refresh",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .border(1.dp, LiquidGlassDefaults.BorderSpecular, RoundedCornerShape(16.dp))
-                                .clickable { showSettingsSheet = true }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Sound & Suggestions",
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.10f))
-                                .border(1.dp, LiquidGlassDefaults.BorderSpecular, RoundedCornerShape(16.dp))
-                                .clickable {
-                                    if (madeForYouList.isNotEmpty()) {
-                                        onTrackSelected(madeForYouList.first(), madeForYouList)
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Play all", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Made For You Track Items
-        items(madeForYouList.take(6), key = { "mfy_${it.id}" }) { track ->
-            SmartTrackRow(
-                track = track,
-                onClick = { onTrackSelected(track, madeForYouList) },
-                onLongClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    longPressedTrack = track to madeForYouList
-                },
-                onMoreClick = { selectedTrackForOptions = track }
-            )
         }
 
         // Section: Based on your Spotify Taste

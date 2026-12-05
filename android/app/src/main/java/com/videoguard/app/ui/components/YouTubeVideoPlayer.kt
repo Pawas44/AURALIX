@@ -98,13 +98,14 @@ fun YouTubeVideoPlayer(
         }
     }
 
-    // Video ID updates
+    // Video ID updates (skip blank pre-warm id)
     LaunchedEffect(videoId) {
         if (PlaybackController.isOfflineModeActive) {
             webViewRef?.evaluateJavascript("stopVideo();", null)
             return@LaunchedEffect
         }
-        if (currentLoadedId != null && currentLoadedId != videoId) {
+        if (videoId.isBlank()) return@LaunchedEffect
+        if (currentLoadedId != videoId) {
             currentLoadedId = videoId
             webViewRef?.evaluateJavascript("loadVideo('$videoId');", null)
         }
@@ -123,7 +124,10 @@ fun YouTubeVideoPlayer(
         modifier = modifier.background(Color.Black),
         contentAlignment = androidx.compose.ui.Alignment.Center
     ) {
-        val initialYtQuality = when {
+        // In hidden audio-only mode (!isVisible), skip forcing 1080p video frames so audio starts fast
+        val initialYtQuality = if (!isVisible) {
+            "default"
+        } else when {
             PlaybackController.playbackQuality.value.contains("Auto", ignoreCase = true) -> "default"
             PlaybackController.playbackQuality.value.contains("720") -> "hd720"
             PlaybackController.playbackQuality.value.contains("480") -> "large"
@@ -164,13 +168,14 @@ fun YouTubeVideoPlayer(
                     val bridge = YouTubeBridge(
                         readyCallback = {
                             post {
-                                if (PlaybackController.isOfflineModeActive) {
-                                    evaluateJavascript("stopVideo();", null)
+                                if (PlaybackController.isOfflineModeActive || currentLoadedId.isNullOrBlank()) {
+                                    if (PlaybackController.isOfflineModeActive) evaluateJavascript("stopVideo();", null)
                                     return@post
                                 }
-                                currentLoadedId = videoId
                                 evaluateJavascript("setPlaybackState($isPlaying);", null)
-                                evaluateJavascript("setPlaybackQuality('$initialYtQuality');", null)
+                                if (isVisible) {
+                                    evaluateJavascript("setPlaybackQuality('$initialYtQuality');", null)
+                                }
                                 if (PlaybackController.isCaptionsEnabled.value) {
                                     evaluateJavascript("setCaptions(true);", null)
                                 }
@@ -290,7 +295,7 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
             }
           </style>
           <script>
-            window.userWantsPlay = true;
+            window.userWantsPlay = ${if (videoId.isNotBlank()) "true" else "false"};
             window.isLoadingNewVideo = false;
             window.currentVideoId = '$videoId';
             window.pendingSeekTime = null;

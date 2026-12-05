@@ -617,7 +617,11 @@ object PlaybackController {
         }
 
         synchronized(audioEngineLock) {
-            val hasGhost = appContext?.let { com.videoguard.app.data.GhostCacheEngine.getCachedFile(it, track.id) != null } ?: false
+            val resolvedSpotify = getResolvedSpotifyId(track.id)
+            val hasGhost = appContext?.let {
+                com.videoguard.app.data.GhostCacheEngine.isGhostCached(it, track.id) ||
+                    (resolvedSpotify != null && com.videoguard.app.data.GhostCacheEngine.isGhostCached(it, resolvedSpotify))
+            } ?: false
             val isDownloaded = isOffline || com.videoguard.app.data.UserDataRepository.isDownloaded(track.id) || hasGhost
 
             // Release any prior offline MediaPlayer without tearing down the WebView iframe on online->online transitions

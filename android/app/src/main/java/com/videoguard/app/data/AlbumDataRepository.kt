@@ -600,7 +600,9 @@ object AlbumDataRepository {
             if (targetKey.isBlank()) return false
             val titleMatch = fetchedTracks.firstOrNull { candTrack ->
                 val ck = normalizeKey(candTrack.title)
-                ck == targetKey || (ck.length >= 5 && targetKey.length >= 5 && (ck.contains(targetKey) || targetKey.contains(ck)))
+                ck == targetKey || (ck.length >= 6 && targetKey.length >= 6 &&
+                    kotlin.math.min(ck.length, targetKey.length).toFloat() / kotlin.math.max(ck.length, targetKey.length).toFloat() >= 0.72f &&
+                    (ck.contains(targetKey) || targetKey.contains(ck)))
             } ?: return false
             return artistOverlaps(alb, listOf(titleMatch))
         }
@@ -634,39 +636,47 @@ object AlbumDataRepository {
         } catch (_: Exception) {
             null
         }
-        if (structuredMeta != null && (structuredMeta.trackCount > 1 || !structuredMeta.releaseType.equals("Single", ignoreCase = true))) {
+        if (structuredMeta != null) {
             val ytExisting = buildList {
                 if (track.id.length == 11) {
                     add(track.copy(title = structuredMeta.trackTitle, originalTitle = structuredMeta.trackTitle))
                 }
             }
-            val remoteAlbumMatch = try {
-                searchAlbums("${structuredMeta.albumTitle} ${structuredMeta.primaryArtist}".trim())
-                    .firstOrNull { cand ->
-                        cand.id.startsWith("MPREb_") &&
-                            MusicMetadataEngine.normalizeMatchKey(cand.title) == MusicMetadataEngine.normalizeMatchKey(structuredMeta.albumTitle)
-                    }
-            } catch (_: Exception) {
-                null
-            }
-            val ytReleaseTracks = if (remoteAlbumMatch != null) {
-                try {
-                    YouTubeSyncEngine.fetchAlbumRelease(remoteAlbumMatch.id)?.tracks.orEmpty()
+            if (structuredMeta.trackCount > 1 || !structuredMeta.releaseType.equals("Single", ignoreCase = true)) {
+                val remoteAlbumMatch = try {
+                    searchAlbums("${structuredMeta.albumTitle} ${structuredMeta.primaryArtist}".trim())
+                        .firstOrNull { cand ->
+                            cand.id.startsWith("MPREb_") &&
+                                MusicMetadataEngine.normalizeMatchKey(cand.title) == MusicMetadataEngine.normalizeMatchKey(structuredMeta.albumTitle)
+                        }
                 } catch (_: Exception) {
-                    emptyList()
+                    null
                 }
-            } else emptyList()
+                val ytReleaseTracks = if (remoteAlbumMatch != null) {
+                    try {
+                        YouTubeSyncEngine.fetchAlbumRelease(remoteAlbumMatch.id)?.tracks.orEmpty()
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                } else emptyList()
 
-            val fullStructuredAlbum = MusicMetadataEngine.fetchReleaseByCollectionId(
-                collectionId = structuredMeta.collectionId,
-                existingTracks = (ytReleaseTracks + ytExisting).distinctBy { it.id }
-            )
-            if (fullStructuredAlbum != null && isMultiTrackAlbum(fullStructuredAlbum)) {
-                val bestCover = fullStructuredAlbum.coverUrl.ifBlank { remoteAlbumMatch?.coverUrl.orEmpty() }
-                return@withContext fullStructuredAlbum.copy(
-                    coverUrl = bestCover,
-                    releaseType = structuredMeta.releaseType
+                val fullStructuredAlbum = MusicMetadataEngine.fetchReleaseByCollectionId(
+                    collectionId = structuredMeta.collectionId,
+                    existingTracks = (ytReleaseTracks + ytExisting).distinctBy { it.id }
                 )
+                if (fullStructuredAlbum != null && isMultiTrackAlbum(fullStructuredAlbum)) {
+                    val bestCover = fullStructuredAlbum.coverUrl.ifBlank { remoteAlbumMatch?.coverUrl.orEmpty() }
+                    return@withContext fullStructuredAlbum.copy(
+                        coverUrl = bestCover,
+                        releaseType = structuredMeta.releaseType
+                    )
+                }
+            } else if (fallbackSingle == null) {
+                // Genuine verified Single release: retain as Single fallback so unrelated albums never hijack it
+                fallbackSingle = MusicMetadataEngine.fetchReleaseByCollectionId(
+                    collectionId = structuredMeta.collectionId,
+                    existingTracks = ytExisting
+                )?.copy(releaseType = "Single")
             }
         }
 

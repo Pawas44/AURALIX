@@ -175,7 +175,22 @@ object YouTubeSearchEngine {
             normKey !in seenRecordings || audioBucket.isEmpty()
         }
 
-        val ordered = audioBucket + uniqueVideos
+        val qTokens = query.lowercase().split(Regex("""\s+""")).filter { it.length >= 2 }
+        val qNorm = MusicMetadataEngine.normalizeMatchKey(query)
+        fun queryMatchScore(trk: VideoItem): Double {
+            val tKey = MusicMetadataEngine.normalizeMatchKey(trk.title)
+            val combined = "${trk.title} ${trk.artist} ${trk.channelName} ${trk.album}".lowercase()
+            var s = 0.0
+            if (tKey == qNorm || tKey.startsWith(qNorm)) s += 100.0
+            val matchedTokens = qTokens.count { combined.contains(it) }
+            if (qTokens.isNotEmpty()) s += (matchedTokens.toDouble() / qTokens.size) * 60.0
+            if (trk.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" || trk.views.equals("Song", true)) s += 15.0
+            if (trk.subscriberCount.equals("Top Result", true)) s += 12.0
+            return s
+        }
+
+        val sortedAudio = audioBucket.sortedByDescending { queryMatchScore(it) }
+        val ordered = sortedAudio + uniqueVideos
         if (ordered.isNotEmpty()) {
             val headLimit = minOf(3, ordered.size)
             val enrichedHead = ordered.take(headLimit).map { trk ->

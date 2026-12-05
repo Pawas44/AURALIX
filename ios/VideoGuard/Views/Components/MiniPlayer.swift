@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MiniPlayer: View {
     let appMode: AppMode
+    var contentAlpha: Double = 1.0
+    var thumbAlpha: Double = 1.0
     let onClick: () -> Void
 
     @ObservedObject var playbackService = MediaPlaybackService.shared
@@ -22,9 +24,10 @@ struct MiniPlayer: View {
                         cornerRadius: 10
                     )
                     .frame(width: isMusic ? 44 : 52, height: isMusic ? 44 : 34)
+                    .opacity(thumbAlpha)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
-                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                            .strokeBorder(Color.white.opacity(0.25 * contentAlpha), lineWidth: 1)
                     )
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -38,6 +41,7 @@ struct MiniPlayer: View {
                             .foregroundColor(Color(hex: 0xB0B0C2))
                             .lineLimit(1)
                     }
+                    .opacity(contentAlpha)
 
                     Spacer()
 
@@ -51,6 +55,7 @@ struct MiniPlayer: View {
                             .clipShape(Circle())
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 1))
                     }
+                    .opacity(contentAlpha)
 
                     // Skip Next Glass Circle
                     Button(action: { playbackService.nextTrack() }) {
@@ -62,6 +67,7 @@ struct MiniPlayer: View {
                             .clipShape(Circle())
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
                     }
+                    .opacity(contentAlpha)
 
                     // Close Button
                     Button(action: { playbackService.stop() }) {
@@ -70,6 +76,7 @@ struct MiniPlayer: View {
                             .foregroundColor(AppTheme.youTubeTextSecondary)
                             .frame(width: 30, height: 30)
                     }
+                    .opacity(contentAlpha)
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)

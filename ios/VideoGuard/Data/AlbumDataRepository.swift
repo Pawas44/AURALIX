@@ -587,7 +587,8 @@ final class AlbumDataRepository {
             guard !targetKey.isEmpty else { return false }
             if let titleMatch = tracks.first(where: { cand in
                 let ck = normalizeKey(cand.title)
-                return ck == targetKey || (ck.count >= 5 && targetKey.count >= 5 && (ck.contains(targetKey) || targetKey.contains(ck)))
+                let minL = min(ck.count, targetKey.count), maxL = max(ck.count, targetKey.count)
+                return ck == targetKey || (minL >= 6 && Double(minL) / Double(max(maxL, 1)) >= 0.72 && (ck.contains(targetKey) || targetKey.contains(ck)))
             }) {
                 return artistOverlaps(alb, [titleMatch])
             }
@@ -613,8 +614,7 @@ final class AlbumDataRepository {
             offlineStubFallback = userStub
         }
 
-        if let sMeta = await MusicMetadataEngine.shared.resolveStructuredMetadata(for: track),
-           sMeta.trackCount > 1 || sMeta.releaseType.caseInsensitiveCompare("Single") != .orderedSame {
+        if let sMeta = await MusicMetadataEngine.shared.resolveStructuredMetadata(for: track) {
             var existingYt: [VideoItem] = []
             if track.id.count == 11 {
                 var tCopy = track
@@ -622,22 +622,29 @@ final class AlbumDataRepository {
                 tCopy.originalTitle = sMeta.trackTitle
                 existingYt.append(tCopy)
             }
-            let ytCands = await searchAlbums(query: "\(sMeta.albumTitle) \(sMeta.primaryArtist)")
-            let mpreb = ytCands.first(where: {
-                $0.id.hasPrefix("MPREb_") &&
-                MusicMetadataEngine.shared.normalizeMatchKey($0.title) == MusicMetadataEngine.shared.normalizeMatchKey(sMeta.albumTitle)
-            })
-            var ytRelTracks: [VideoItem] = []
-            if let bid = mpreb?.id, let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: bid) {
-                ytRelTracks = rel.tracks
-            }
-            if var full = await MusicMetadataEngine.shared.fetchReleaseByCollectionId(sMeta.collectionId, existingTracks: ytRelTracks + existingYt),
-               isMultiTrackAlbum(full) {
-                if full.coverUrl.isEmpty, let alt = mpreb?.coverUrl {
-                    full.coverUrl = alt
+            if sMeta.trackCount > 1 || sMeta.releaseType.caseInsensitiveCompare("Single") != .orderedSame {
+                let ytCands = await searchAlbums(query: "\(sMeta.albumTitle) \(sMeta.primaryArtist)")
+                let mpreb = ytCands.first(where: {
+                    $0.id.hasPrefix("MPREb_") &&
+                    MusicMetadataEngine.shared.normalizeMatchKey($0.title) == MusicMetadataEngine.shared.normalizeMatchKey(sMeta.albumTitle)
+                })
+                var ytRelTracks: [VideoItem] = []
+                if let bid = mpreb?.id, let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: bid) {
+                    ytRelTracks = rel.tracks
                 }
-                full.releaseType = sMeta.releaseType
-                return full
+                if var full = await MusicMetadataEngine.shared.fetchReleaseByCollectionId(sMeta.collectionId, existingTracks: ytRelTracks + existingYt),
+                   isMultiTrackAlbum(full) {
+                    if full.coverUrl.isEmpty, let alt = mpreb?.coverUrl {
+                        full.coverUrl = alt
+                    }
+                    full.releaseType = sMeta.releaseType
+                    return full
+                }
+            } else if fallbackSingle == nil {
+                if var singleRel = await MusicMetadataEngine.shared.fetchReleaseByCollectionId(sMeta.collectionId, existingTracks: existingYt) {
+                    singleRel.releaseType = "Single"
+                    fallbackSingle = singleRel
+                }
             }
         }
 

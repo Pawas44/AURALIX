@@ -7,6 +7,9 @@ import com.videoguard.app.data.YouTubeSearchEngine
 import com.videoguard.app.data.YouTubeSyncEngine
 import com.videoguard.app.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -121,24 +124,52 @@ object RecommendationEngine {
             }
             val seedTracks = seedSource.filter { it.id.length == 11 }.take(3)
 
-            // A. Algorithmic Song Radio for top tracks (brings 20+ fresh songs with similar acoustic vibe)
-            for (st in seedTracks) {
-                try {
-                    val radioTracks = YouTubeSearchEngine.getSongRadio(st.id)
-                    if (radioTracks.isNotEmpty()) {
-                        dynamicDiscoveryTracks.addAll(radioTracks)
+            // 0ms Instant Seeded Mix Shelves: show Song Mixes immediately before network radio calls complete
+            if (_feedState.value.songMixShelves.isEmpty()) {
+                val instantLocalPool = (
+                    seedSource +
+                        spotifyTaste +
+                        ytPlaylistTracks +
+                        YouTubeSyncEngine.musicFeed.value.trendingCharts +
+                        VideoRepository.sampleVideos
+                    ).distinctBy { it.id }
+                val usedInstant = mutableSetOf<String>()
+                fun instantPick(src: List<VideoItem>): List<VideoItem> {
+                    val out = mutableListOf<VideoItem>()
+                    for (t in (src + instantLocalPool)) {
+                        if (out.size >= 4) break
+                        val key = "${com.videoguard.app.data.MusicMetadataEngine.normalizeMatchKey(t.title)}:::${com.videoguard.app.data.MusicMetadataEngine.normalizeMatchKey(t.artist.ifBlank { t.channelName })}"
+                        if (key.length > 3 && usedInstant.add(key)) out.add(t)
                     }
-                } catch (e: Exception) {}
+                    return out
+                }
+                val instantShelves = listOf(
+                    SongMixShelf("mix_recommended", "Recommended for You", "Tailored to your taste", instantPick(likedPlaylist + userHistory)),
+                    SongMixShelf("mix_listening", "Based on Your Listening", "Inspired by your recent plays", instantPick(userHistory)),
+                    SongMixShelf("mix_popular", "Popular Right Now", "Top charts & trending tracks", instantPick(YouTubeSyncEngine.musicFeed.value.trendingCharts + VideoRepository.sampleVideos)),
+                    SongMixShelf("mix_discover", "Discover New Music", "Fresh releases & similar artists", instantPick(VideoRepository.sampleVideos.shuffled())),
+                    SongMixShelf("mix_daily", "Your Daily Mix", "Mixed for non-stop listening", instantPick(spotifyTaste + ytPlaylistTracks + VideoRepository.sampleVideos))
+                ).filter { it.tracks.isNotEmpty() }
+                if (instantShelves.isNotEmpty()) {
+                    _feedState.value = _feedState.value.copy(songMixShelves = instantShelves, isLoading = false)
+                }
             }
 
-            // B. Fetch fresh songs for user's favorite artists & styles
-            for (artist in topArtists) {
-                try {
-                    val freshArtistTracks = YouTubeSyncEngine.searchMusicVideosInnerTube("$artist songs")
-                    if (freshArtistTracks.isNotEmpty()) {
-                        dynamicDiscoveryTracks.addAll(freshArtistTracks.take(8))
+            // Parallelize Song Radio + Top Artist queries cleanly to minimize startup network wait
+            coroutineScope {
+                val radioJobs = seedTracks.map { st ->
+                    async {
+                        try { YouTubeSearchEngine.getSongRadio(st.id) } catch (_: Exception) { emptyList() }
                     }
-                } catch (e: Exception) {}
+                }
+                val artistJobs = topArtists.map { artist ->
+                    async {
+                        try { YouTubeSyncEngine.searchMusicVideosInnerTube("$artist songs").take(8) } catch (_: Exception) { emptyList() }
+                    }
+                }
+                (radioJobs + artistJobs).awaitAll().forEach { batch ->
+                    if (batch.isNotEmpty()) dynamicDiscoveryTracks.addAll(batch)
+                }
             }
 
             // C. If selectedMood is present, fetch fresh songs for that mood!
@@ -491,29 +522,36 @@ object RecommendationEngine {
             var score = (1.0f - idx * 0.025f).coerceAtLeast(0.10f)
 
             // Exact or very strong query match lock so explicitly searched songs stay #1
+            val combinedMeta = "$titleLower $artistClean $channelLower"
             if (titleLower == qLower || titleLower.startsWith(qLower)) {
-                score += 1.35f
-            } else if (qTokens.isNotEmpty() && qTokens.all { titleLower.contains(it) || artistClean.contains(it) }) {
-                score += 0.65f
+                score += 2.60f
+            } else if (qTokens.isNotEmpty()) {
+                val matchedCount = qTokens.count { combinedMeta.contains(it) }
+                val matchRatio = matchedCount.toFloat() / qTokens.size.toFloat()
+                if (matchedCount == qTokens.size) {
+                    score += 1.65f
+                } else {
+                    score += (matchRatio * 0.70f) - (1f - matchRatio) * 0.85f
+                }
             }
 
-            // User's Top Taste Artists boost
+            // Gentle taste & familiarity tie-breaker (never overrides explicit query mismatch)
             topArtistWeights.firstOrNull { (fav, _) ->
                 fav.isNotBlank() && (artistClean.contains(fav) || fav.contains(artistClean.ifBlank { "\u0000" }) || channelLower.contains(fav))
             }?.let { (_, w) ->
-                score += 0.58f * w
+                score += 0.16f * w
             }
 
             // Library / Liked / History familiarity
             if (artistClean.isNotBlank() && libraryArtists.any { lib -> artistClean.contains(lib) || lib.contains(artistClean) }) {
-                score += 0.28f
+                score += 0.10f
             }
-            if (item.id in likedIds) score += 0.22f
-            if (item.id in historyIds) score += 0.12f
+            if (item.id in likedIds) score += 0.10f
+            if (item.id in historyIds) score += 0.06f
 
             // Genre alignment boost
             if (topGenres.any { g -> combinedText.contains(g) }) {
-                score += 0.15f
+                score += 0.06f
             }
 
             // Strong official studio audio priority in Music Mode (unless query specifically requests a video)

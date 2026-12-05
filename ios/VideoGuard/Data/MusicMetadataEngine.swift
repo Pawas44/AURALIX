@@ -252,20 +252,25 @@ final class MusicMetadataEngine {
                 var score = candTitleKey == targetTitleKey ? 100.0 : titleSim * 85.0
                 let candArtistKey = normalizeMatchKey(aName)
                 if !expectedArtists.isEmpty {
+                    let primaryExp = normalizeMatchKey(artistQuery)
                     let overlap = expectedArtists.filter { candArtistKey.contains($0) || $0.contains(candArtistKey) }.count
-                    if overlap > 0 {
+                    let primaryMatched = primaryExp.isEmpty || candArtistKey.contains(primaryExp) || primaryExp.contains(candArtistKey)
+                    if overlap > 0 && primaryMatched {
                         score += 45.0 * Double(overlap)
-                    } else if !artistQuery.isEmpty {
-                        score -= 55.0
+                    } else if overlap > 0 {
+                        score += 18.0
+                    } else if !artistQuery.isEmpty && primaryExp.count >= 3 {
+                        continue
                     }
                 }
 
                 let trackMs = obj["trackTimeMillis"] as? Int ?? 0
                 if targetDurationSec > 10 && trackMs > 0 {
                     let diff = abs((trackMs / 1000) - targetDurationSec)
+                    if diff > 40 && artistQuery.isEmpty { continue }
                     if diff <= 4 { score += 28.0 }
                     else if diff <= 15 { score += 16.0 }
-                    else if diff > 35 { score -= 25.0 }
+                    else if diff > 35 { score -= 35.0 }
                 }
 
                 let trackCount = obj["trackCount"] as? Int ?? 0

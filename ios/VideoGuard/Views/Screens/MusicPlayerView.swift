@@ -14,6 +14,8 @@ struct MusicPlayerView: View {
     let onToggleBackgroundPlay: () -> Void
     let onSwitchToVideoMode: () -> Void
     var onAlbumClick: ((UserPlaylist) -> Void)? = nil
+    var onSwipeDownDelta: ((CGFloat) -> Void)? = nil
+    var onSwipeDownEnd: ((CGFloat, CGFloat) -> Void)? = nil
 
     @ObservedObject var playbackService = MediaPlaybackService.shared
     @ObservedObject var userData = UserDataRepository.shared
@@ -290,16 +292,22 @@ struct MusicPlayerView: View {
                 )
                 .ignoresSafeArea()
             )
-            .offset(y: max(0, dragOffset))
+            .offset(y: onSwipeDownDelta != nil ? 0 : max(0, dragOffset))
             .gesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
                         if value.translation.height > 0 {
-                            dragOffset = value.translation.height
+                            if let cb = onSwipeDownDelta {
+                                cb(value.translation.height)
+                            } else {
+                                dragOffset = value.translation.height
+                            }
                         }
                     }
                     .onEnded { value in
-                        if value.translation.height > 80 || value.predictedEndTranslation.height > 150 {
+                        if let endCb = onSwipeDownEnd {
+                            endCb(value.translation.height, value.predictedEndTranslation.height)
+                        } else if value.translation.height > 80 || value.predictedEndTranslation.height > 150 {
                             withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                                 onCollapse()
                             }
@@ -650,8 +658,8 @@ struct MusicPlayerView: View {
     private var scrubberSection: some View {
         let maxDur = max(playbackService.durationSeconds, 1.0)
         let displayTime = isUserScrubbing ? scrubPosition : playbackService.currentTimeSeconds
-        let barHeight: CGFloat = isUserScrubbing ? 7.5 : 3.5
-        let thumbDiameter: CGFloat = isUserScrubbing ? 19 : 12
+        let barHeight: CGFloat = isUserScrubbing ? 7.0 : 3.5
+        let thumbDiameter: CGFloat = isUserScrubbing ? 16.0 : 11.0
 
         return VStack(spacing: 4) {
             GeometryReader { trackGeo in
@@ -661,46 +669,24 @@ struct MusicPlayerView: View {
                 let thumbCenterX = min(max(playedWidth, thumbDiameter / 2), totalWidth - thumbDiameter / 2)
 
                 ZStack(alignment: .leading) {
-                    if isUserScrubbing {
-                        Text(formatTime(scrubPosition))
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(hex: 0x1C1D24).opacity(0.94))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
-                            )
-                            .offset(x: min(max(thumbCenterX - 22, 0), max(totalWidth - 44, 0)), y: -26)
-                    }
-
                     // Base Track
                     Capsule()
-                        .fill(Color.white.opacity(0.22))
+                        .fill(Color.white.opacity(0.24))
                         .frame(height: barHeight)
 
-                    // Played Progress Track (YouTube Red)
+                    // Played Progress Track
                     Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(hex: 0xFF1744), Color(hex: 0xFF4B4B)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
+                        .fill(Color.white)
                         .frame(width: max(0, playedWidth), height: barHeight)
 
-                    // Red Glowing Liquid Thumb
+                    // Crisp Solid White Circular Thumb
                     Circle()
-                        .fill(Color(hex: 0xFF1744))
+                        .fill(Color.white)
                         .frame(width: thumbDiameter, height: thumbDiameter)
-                        .overlay(Circle().fill(Color.white).frame(width: isUserScrubbing ? 5 : 3.5, height: isUserScrubbing ? 5 : 3.5))
-                        .shadow(color: Color(hex: 0xFF1744, alpha: 0.65), radius: isUserScrubbing ? 9 : 4)
+                        .shadow(color: Color.black.opacity(0.35), radius: isUserScrubbing ? 6 : 2, x: 0, y: 1)
                         .offset(x: thumbCenterX - thumbDiameter / 2)
                 }
-                .animation(.spring(response: 0.16, dampingFraction: 0.78), value: isUserScrubbing)
+                .animation(.spring(response: 0.15, dampingFraction: 0.82), value: isUserScrubbing)
                 .frame(height: 46)
                 .contentShape(Rectangle())
                 .gesture(

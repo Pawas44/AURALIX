@@ -1237,18 +1237,18 @@ fun MusicPlayerScreen(
             }
         }
 
-        // YouTube Music-Style Interactive Seekbar / Scrubber (46dp hitbox, animated expansion, floating tooltip)
+        // YouTube Music-Style Interactive Seekbar / Scrubber (46dp hitbox, animated expansion, crisp solid thumb)
         val scrubberHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
         val displayTimeSeconds = if (isUserScrubbing) scrubPosition else currentSeconds
         val scrubberFraction = (displayTimeSeconds / maxSeconds).coerceIn(0f, 1f)
         val animatedTrackHeight by animateDpAsState(
-            targetValue = if (isUserScrubbing) 8.dp else 3.5.dp,
+            targetValue = if (isUserScrubbing) 7.dp else 3.5.dp,
             animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
             label = "seekbar_track_height"
         )
         val animatedThumbDiameter by animateDpAsState(
-            targetValue = if (isUserScrubbing) 20.dp else 12.dp,
-            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f),
+            targetValue = if (isUserScrubbing) 16.dp else 11.dp,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 520f),
             label = "seekbar_thumb_size"
         )
 
@@ -1291,34 +1291,13 @@ fun MusicPlayerScreen(
                 val thumbSizePx = with(androidx.compose.ui.platform.LocalDensity.current) { animatedThumbDiameter.toPx() }
                 val thumbCenterX = (scrubberFraction * trackWidthPx).coerceIn(thumbSizePx / 2f, (trackWidthPx - thumbSizePx / 2f).coerceAtLeast(thumbSizePx / 2f))
 
-                // Floating timestamp tooltip while scrubbing
-                if (isUserScrubbing) {
-                    val tooltipWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
-                    val tooltipX = (thumbCenterX - tooltipWidthPx / 2f).coerceIn(0f, (trackWidthPx - tooltipWidthPx).coerceAtLeast(0f))
-                    Box(
-                        modifier = Modifier
-                            .offset { IntOffset(tooltipX.roundToInt(), with(density) { (-22).dp.roundToPx() }) }
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xF01C1D24))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = formatMusicTime(scrubPosition),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
                 // Background Track
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(animatedTrackHeight)
                         .clip(RoundedCornerShape(50))
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .background(Color.White.copy(alpha = 0.24f))
                 )
 
                 // Active Progress Track
@@ -1327,17 +1306,17 @@ fun MusicPlayerScreen(
                         .fillMaxWidth(scrubberFraction.coerceAtLeast(0.001f))
                         .height(animatedTrackHeight)
                         .clip(RoundedCornerShape(50))
-                        .background(YTMusicRedAccent)
+                        .background(Color.White)
                 )
 
-                // Circular Thumb
+                // Crisp YouTube Music-style Circular Thumb
                 Box(
                     modifier = Modifier
                         .offset { IntOffset((thumbCenterX - thumbSizePx / 2f).roundToInt(), 0) }
                         .size(animatedThumbDiameter)
-                        .shadow(elevation = if (isUserScrubbing) 8.dp else 3.dp, shape = CircleShape, spotColor = YTMusicRedAccent)
+                        .shadow(elevation = if (isUserScrubbing) 6.dp else 2.dp, shape = CircleShape)
                         .clip(CircleShape)
-                        .background(YTMusicRedAccent)
+                        .background(Color.White)
                 )
             }
             Row(

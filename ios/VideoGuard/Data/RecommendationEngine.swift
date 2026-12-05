@@ -97,19 +97,50 @@ final class RecommendationEngine: ObservableObject {
         }
         let seedSource = (isSpotifyConnected && !isGoogleSignedIn) ? (spotifyPlaylistTracks + userHistory) : (likedPlaylist + userHistory)
         let seedTracks = seedSource.filter { $0.id.count == 11 }.prefix(3)
-        
-        // A. Algorithmic Song Radio for top tracks
-        for st in seedTracks {
-            if let radio = try? await YouTubeSearchEngine.shared.getSongRadio(videoId: st.id), !radio.isEmpty {
-                dynamicDiscoveryTracks.append(contentsOf: radio)
+
+        // 0ms Instant Seeded Mix Shelves: render Song Mixes right away before network radio calls complete
+        if self.feedState.songMixShelves.isEmpty {
+            let syncSnapshot = YouTubeSyncEngine.shared.musicFeed
+            var seenInstantIds = Set<String>()
+            let instantPool = (seedSource + spotifyPlaylistTracks + ytPlaylistTracks + syncSnapshot.trendingCharts + VideoRepository.sampleVideos).filter { seenInstantIds.insert($0.id).inserted }
+            var usedInstant = Set<String>()
+            func instantPick(_ src: [VideoItem]) -> [VideoItem] {
+                var out: [VideoItem] = []
+                for t in (src + instantPool) {
+                    if out.count >= 4 { break }
+                    let art = t.artist.isEmpty ? t.channelName : t.artist
+                    let k = "\(MusicMetadataEngine.shared.normalizeMatchKey(t.title)):::\(MusicMetadataEngine.shared.normalizeMatchKey(art))"
+                    if k.count > 3 && usedInstant.insert(k).inserted { out.append(t) }
+                }
+                return out
+            }
+            let instantShelves = [
+                SongMixShelf(id: "mix_recommended", title: "Recommended for You", subtitle: "Tailored to your taste", tracks: instantPick(likedPlaylist + userHistory)),
+                SongMixShelf(id: "mix_listening", title: "Based on Your Listening", subtitle: "Inspired by your recent plays", tracks: instantPick(userHistory)),
+                SongMixShelf(id: "mix_popular", title: "Popular Right Now", subtitle: "Top charts & trending tracks", tracks: instantPick(syncSnapshot.trendingCharts + VideoRepository.sampleVideos)),
+                SongMixShelf(id: "mix_discover", title: "Discover New Music", subtitle: "Fresh releases & similar artists", tracks: instantPick(VideoRepository.sampleVideos.shuffled())),
+                SongMixShelf(id: "mix_daily", title: "Your Daily Mix", subtitle: "Mixed for non-stop listening", tracks: instantPick(spotifyPlaylistTracks + ytPlaylistTracks + VideoRepository.sampleVideos))
+            ].filter { !$0.tracks.isEmpty }
+            if !instantShelves.isEmpty {
+                self.feedState.songMixShelves = instantShelves
+                self.feedState.isLoading = false
             }
         }
-        
-        // B. Fetch fresh songs for user's favorite artists
-        for artist in topArtists {
-            let fresh = await YouTubeSyncEngine.shared.searchMusicVideosInnerTube(query: "\(artist) songs")
-            if !fresh.isEmpty {
-                dynamicDiscoveryTracks.append(contentsOf: fresh.prefix(8))
+
+        // Parallelize Song Radio + Top Artist queries via TaskGroup for fast startup refresh
+        await withTaskGroup(of: [VideoItem].self) { group in
+            for st in seedTracks {
+                group.addTask {
+                    return (try? await YouTubeSearchEngine.shared.getSongRadio(videoId: st.id)) ?? []
+                }
+            }
+            for artist in topArtists {
+                group.addTask {
+                    return Array((await YouTubeSyncEngine.shared.searchMusicVideosInnerTube(query: "\(artist) songs")).prefix(8))
+                }
+            }
+            for await batch in group where !batch.isEmpty {
+                dynamicDiscoveryTracks.append(contentsOf: batch)
             }
         }
         
@@ -455,26 +486,33 @@ final class RecommendationEngine: ObservableObject {
 
             var score: Float = max(0.10, 1.0 - Float(idx) * 0.025)
 
+            let combinedMeta = "\(titleLower) \(artistClean) \(channelLower)"
             if titleLower == qLower || titleLower.hasPrefix(qLower) {
-                score += 1.35
-            } else if !qTokens.isEmpty && qTokens.allSatisfy({ titleLower.contains($0) || artistClean.contains($0) }) {
-                score += 0.65
+                score += 2.60
+            } else if !qTokens.isEmpty {
+                let matchedCount = qTokens.filter { combinedMeta.contains($0) }.count
+                let ratio = Float(matchedCount) / Float(qTokens.count)
+                if matchedCount == qTokens.count {
+                    score += 1.65
+                } else {
+                    score += (ratio * 0.70) - (1.0 - ratio) * 0.85
+                }
             }
 
             if let (_, weight) = topArtistWeights.first(where: { fav, _ in
                 !fav.isEmpty && (artistClean.contains(fav) || (!artistClean.isEmpty && fav.contains(artistClean)) || channelLower.contains(fav))
             }) {
-                score += 0.58 * weight
+                score += 0.16 * weight
             }
 
             if !artistClean.isEmpty && libraryArtists.contains(where: { artistClean.contains($0) || $0.contains(artistClean) }) {
-                score += 0.28
+                score += 0.10
             }
-            if likedIds.contains(item.id) { score += 0.22 }
-            if historyIds.contains(item.id) { score += 0.12 }
+            if likedIds.contains(item.id) { score += 0.10 }
+            if historyIds.contains(item.id) { score += 0.06 }
 
             if topGenres.contains(where: { combinedText.contains($0) }) {
-                score += 0.15
+                score += 0.06
             }
 
             if isMusicOnly {

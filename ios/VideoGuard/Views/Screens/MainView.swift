@@ -8,6 +8,7 @@ struct MainView: View {
 
     @State private var isFullscreen: Bool = false
     @State private var isPlayerExpanded: Bool = false
+    @State private var playerExpandFraction: CGFloat = 0.0
     @State private var isSearchActive: Bool = false
     @State private var isJamActive: Bool = false
     @State private var isSupportActive: Bool = false
@@ -196,14 +197,45 @@ struct MainView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-                // Floating Mini Player Bar & Liquid Glass Bottom Nav Docked at Bottom
-                if !isPlayerExpanded {
+                // Floating Mini Player Bar & Liquid Glass Bottom Nav Docked at Bottom (continuous 3-phase transition)
+                let p = playerExpandFraction
+                if p < 0.96 {
+                    let miniPhase1 = max(0.0, min(1.0 - (p / 0.35), 1.0))
+                    let morphActive = isMusic && p > 0.015
+                    let navPhase = max(0.0, min(p / 0.35, 1.0))
+
                     VStack(spacing: 0) {
                         Spacer()
                         if playbackService.currentTrack != nil {
-                            MiniPlayer(appMode: appMode) {
-                                isPlayerExpanded = true
+                            MiniPlayer(
+                                appMode: appMode,
+                                contentAlpha: miniPhase1,
+                                thumbAlpha: morphActive ? 0.0 : miniPhase1
+                            ) {
+                                withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                                    isPlayerExpanded = true
+                                    playerExpandFraction = 1.0
+                                }
                             }
+                            .offset(y: -p * 80)
+                            .opacity(p <= 0.35 ? 1.0 : max(0.0, 1.0 - ((p - 0.35) / 0.25)))
+                            .gesture(
+                                DragGesture(minimumDistance: 6)
+                                    .onChanged { val in
+                                        let screenH = max(UIScreen.main.bounds.height * 0.72, 300)
+                                        let prog = max(0.0, min(-val.translation.height / screenH, 1.0))
+                                        playerExpandFraction = prog
+                                    }
+                                    .onEnded { val in
+                                        let screenH = max(UIScreen.main.bounds.height * 0.72, 300)
+                                        let predProg = -val.predictedEndTranslation.height / screenH
+                                        let expand = predProg > 0.32 || playerExpandFraction > 0.25
+                                        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                            isPlayerExpanded = expand
+                                            playerExpandFraction = expand ? 1.0 : 0.0
+                                        }
+                                    }
+                            )
                         }
 
                         let isHomeSelected = !isSearchActive && !isJamActive && !isSupportActive && !isLibraryActive && activeChannelVideo == nil && activePlaylist == nil && (appMode == .youtube ? selectedYTTab == .home : selectedMusicTab == .home)
@@ -278,19 +310,29 @@ struct MainView: View {
                                 isSupportActive = true
                             }
                         )
+                        .offset(y: navPhase * 96)
+                        .opacity(1.0 - navPhase)
                     }
                     .zIndex(5)
                 }
 
-            // Expanded Detail / Music Player Overlay
-            if isPlayerExpanded, let video = playbackService.currentTrack {
+            // Expanded Detail / Music Player Overlay (Phase 3 continuous transition + velocity collapse)
+            if p > 0.015, let video = playbackService.currentTrack {
+                let screenH = UIScreen.main.bounds.height
+                let phase3Alpha = max(0.0, min((p - 0.14) / 0.45, 1.0))
+
                 Group {
                     if appMode == .youtube {
                         VideoDetailView(
                             video: video,
                             isPlaying: playbackService.isPlaying,
                             onPlayPauseToggle: { playbackService.togglePlayPause() },
-                            onCollapse: { isPlayerExpanded = false },
+                            onCollapse: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    isPlayerExpanded = false
+                                    playerExpandFraction = 0.0
+                                }
+                            },
                             onSwitchToMusicMode: { appMode = .youtubeMusic },
                             onVideoSelected: { newVideo in
                                 let q = playbackService.playbackQueue.isEmpty ? [video] : playbackService.playbackQueue
@@ -299,6 +341,7 @@ struct MainView: View {
                             onChannelClick: { chVideo in
                                 activeChannelVideo = chVideo
                                 isPlayerExpanded = false
+                                playerExpandFraction = 0.0
                             },
                             isBackgroundPlay: playbackService.isBackgroundPlayEnabled,
                             onToggleBackgroundPlay: { playbackService.toggleBackgroundPlay() }
@@ -308,7 +351,12 @@ struct MainView: View {
                             track: video,
                             isPlaying: playbackService.isPlaying,
                             onPlayPauseToggle: { playbackService.togglePlayPause() },
-                            onCollapse: { isPlayerExpanded = false },
+                            onCollapse: {
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    isPlayerExpanded = false
+                                    playerExpandFraction = 0.0
+                                }
+                            },
                             onNextTrack: { playbackService.nextTrack() },
                             onPrevTrack: { playbackService.prevTrack() },
                             onTrackSelected: { newTrack in
@@ -322,13 +370,51 @@ struct MainView: View {
                                 activePlaylist = albumPlaylist
                                 reopenPlayerOnAlbumBack = true
                                 isPlayerExpanded = false
+                                playerExpandFraction = 0.0
+                            },
+                            onSwipeDownDelta: { transY in
+                                let dragRange = max(screenH * 0.72, 300)
+                                playerExpandFraction = max(0.0, min(1.0 - (transY / dragRange), 1.0))
+                            },
+                            onSwipeDownEnd: { transY, predY in
+                                let collapse = transY > 80 || predY > 150 || playerExpandFraction < 0.72
+                                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                                    isPlayerExpanded = !collapse
+                                    playerExpandFraction = collapse ? 0.0 : 1.0
+                                }
                             }
                         )
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .offset(y: (1.0 - p) * screenH)
+                .opacity(phase3Alpha)
                 .zIndex(10)
+            }
+
+            // Phase 2: Shared Cover Art Morph (44x44 mini thumbnail <-> full centered ~300pt cover)
+            if isMusic, let video = playbackService.currentTrack, p > 0.015 && p < 0.96 {
+                let sw = UIScreen.main.bounds.width
+                let sh = UIScreen.main.bounds.height
+                let fullSize = min(sw * 0.80, 320.0)
+                let curSize = 44.0 + (fullSize - 44.0) * p
+                let curX = 20.0 + (((sw - fullSize) / 2.0) - 20.0) * p
+                let startY = sh - 142.0
+                let endY = sh * 0.16
+                let curY = startY + (endY - startY) * p
+                let cornerR = 10.0 + (16.0 - 10.0) * p
+                let morphOpacity = p > 0.88 ? max(0.0, min((0.96 - p) / 0.08, 1.0)) : 1.0
+
+                CachedArtworkView(
+                    url: video.thumbnailUrl,
+                    videoId: video.id,
+                    cornerRadius: cornerR
+                )
+                .frame(width: curSize, height: curSize)
+                .offset(x: curX, y: curY)
+                .opacity(morphOpacity)
+                .allowsHitTesting(false)
+                .zIndex(25)
             }
 
             // Persistent YouTube Video Player (Stays alive across all screens & background!)
@@ -384,6 +470,9 @@ struct MainView: View {
             AccountRepository.shared.syncIfCookiesExist()
         }
         .onChange(of: isPlayerExpanded) { expanded in
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+                playerExpandFraction = expanded ? 1.0 : 0.0
+            }
             if !expanded && isFullscreen { isFullscreen = false }
         }
         .onChange(of: appMode) { mode in
