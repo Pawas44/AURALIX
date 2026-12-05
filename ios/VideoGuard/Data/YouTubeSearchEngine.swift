@@ -219,46 +219,97 @@ struct YouTubeSearchEngine {
         return isMusicOnly ? VideoRepository.searchMusic(query: trimmed) : VideoRepository.searchVideos(query: trimmed)
     }
 
-    static func searchYouTubeMusicSongs(query: String) async -> [VideoItem] {
+    static func searchYouTubeMusicSongs(query: String, filterParams: String? = nil) async -> [VideoItem] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
 
-        guard let url = URL(string: "https://music.youtube.com/youtubei/v1/search?key=\(YouTubeSyncEngine.innerTubeApiKey)") else {
+        func executeSearch(paramsValue: String?) async -> [VideoItem] {
+            guard let url = URL(string: "https://music.youtube.com/youtubei/v1/search?key=\(YouTubeSyncEngine.innerTubeApiKey)") else {
+                return []
+            }
+            var req = URLRequest(url: url, timeoutInterval: 8.0)
+            req.httpMethod = "POST"
+            req.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+            req.setValue(YouTubeSyncEngine.desktopUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
+            req.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
+            req.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
+            req.setValue("1.20240101.01.00", forHTTPHeaderField: "X-YouTube-Client-Version")
+
+            var payload: [String: Any] = [
+                "context": [
+                    "client": [
+                        "clientName": "WEB_REMIX",
+                        "clientVersion": "1.20240101.01.00",
+                        "hl": "en",
+                        "gl": "IN"
+                    ]
+                ],
+                "query": trimmed
+            ]
+            if let pv = paramsValue, !pv.isEmpty {
+                payload["params"] = pv
+            }
+            req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    return parseMusicSearchResponse(json: json, query: trimmed)
+                }
+            } catch {}
             return []
         }
 
-        var req = URLRequest(url: url, timeoutInterval: 8.0)
-        req.httpMethod = "POST"
-        req.setValue("application/json; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        req.setValue(YouTubeSyncEngine.desktopUA, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
-        req.setValue("https://music.youtube.com/", forHTTPHeaderField: "Referer")
-        req.setValue("67", forHTTPHeaderField: "X-YouTube-Client-Name")
-        req.setValue("1.20240101.01.00", forHTTPHeaderField: "X-YouTube-Client-Version")
+        if let pv = filterParams, !pv.isEmpty {
+            return await executeSearch(paramsValue: pv)
+        }
 
-        // Search YouTube Music without restrictive params so that official music videos,
-        // singles, hip hop releases, and songs are all returned
-        let payload: [String: Any] = [
-            "context": [
-                "client": [
-                    "clientName": "WEB_REMIX",
-                    "clientVersion": "1.20240101.01.00",
-                    "hl": "en",
-                    "gl": "IN"
-                ]
-            ],
-            "query": trimmed
-        ]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+        async let songsTask = executeSearch(paramsValue: "EgWKAQIIAWoKEAMQBBAJEAoQBQ==")
+        async let generalTask = executeSearch(paramsValue: nil)
+        let songsList = await songsTask
+        let generalList = await generalTask
 
-        do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                return parseMusicSearchResponse(json: json, query: trimmed)
+        var seenIds = Set<String>()
+        let merged = (songsList + generalList).filter { seenIds.insert($0.id).inserted }
+        var seenRecordings = Set<String>()
+        var audioBucket: [VideoItem] = []
+        var videoBucket: [VideoItem] = []
+
+        for item in merged {
+            if item.category == "Album" || item.category == "Channel" {
+                audioBucket.append(item)
+                continue
             }
-        } catch {}
-        return []
+            let isOfficialAudio = item.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+                (item.views.caseInsensitiveCompare("Song") == .orderedSame &&
+                 item.musicVideoType != "MUSIC_VIDEO_TYPE_OMV" &&
+                 item.musicVideoType != "MUSIC_VIDEO_TYPE_UGC")
+            let normArtist = item.artist.isEmpty ? item.channelName : item.artist
+            let recKey = "\(MusicMetadataEngine.shared.normalizeMatchKey(item.title)):::\(MusicMetadataEngine.shared.normalizeMatchKey(normArtist))"
+            if isOfficialAudio {
+                seenRecordings.insert(recKey)
+                audioBucket.append(item)
+            } else {
+                videoBucket.append(item)
+            }
+        }
+
+        let uniqueVideos = videoBucket.filter { v in
+            let normArtist = v.artist.isEmpty ? v.channelName : v.artist
+            let recKey = "\(MusicMetadataEngine.shared.normalizeMatchKey(v.title)):::\(MusicMetadataEngine.shared.normalizeMatchKey(normArtist))"
+            return !seenRecordings.contains(recKey) || audioBucket.isEmpty
+        }
+
+        var ordered = audioBucket + uniqueVideos
+        let headCount = min(3, ordered.count)
+        for i in 0..<headCount {
+            if ordered[i].isMusicTrack && ordered[i].category != "Album" && ordered[i].views != "Video" {
+                ordered[i] = await MusicMetadataEngine.shared.enrichTrack(ordered[i])
+            }
+        }
+        return ordered
     }
 
     private static func parseMusicSearchResponse(json: [String: Any], query: String) -> [VideoItem] {
@@ -393,15 +444,35 @@ struct YouTubeSearchEngine {
 
                 var artist = "YouTube Music"
                 var album = "Single"
+                var albumId = ""
                 var duration = "3:30"
+                var musicVideoType = ""
                 var isItemVideo = false
+
+                if let firstCol = flexCols.first,
+                   let runs0 = ((firstCol["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]],
+                   let nav0 = runs0.first?["navigationEndpoint"] as? [String: Any],
+                   let we0 = nav0["watchEndpoint"] as? [String: Any],
+                   let cfg0 = (we0["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any] {
+                    musicVideoType = cfg0["musicVideoType"] as? String ?? ""
+                }
 
                 if flexCols.count > 1,
                    let runs = ((flexCols[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] {
                     var parts: [String] = []
+                    var parsedArtists: [String] = []
+                    var detectedAlbum = ""
                     var curPart = ""
                     for r in runs {
                         let txt = (r["text"] as? String ?? "")
+                        let bid = ((r["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String ?? ""
+                        if bid.hasPrefix("MPREb_") && !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            detectedAlbum = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+                            albumId = bid
+                        } else if (bid.hasPrefix("UC") || bid.hasPrefix("MPLA")) && !txt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            parsedArtists.append(txt.trimmingCharacters(in: .whitespacesAndNewlines))
+                        }
+
                         if txt == " • " || txt == "•" {
                             if !curPart.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 parts.append(curPart.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -417,24 +488,39 @@ struct YouTubeSearchEngine {
 
                     if parts.first?.lowercased() == "artist" { continue }
 
-                    isItemVideo = parts.first?.lowercased() == "video"
+                    let hasVideoLabel = parts.first?.lowercased() == "video"
+                    switch musicVideoType {
+                    case "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC":
+                        isItemVideo = true
+                    case "MUSIC_VIDEO_TYPE_ATV":
+                        isItemVideo = false
+                    default:
+                        isItemVideo = hasVideoLabel
+                    }
 
-                    if parts.count >= 3 {
-                        artist = (parts[0] == "Song" || parts[0] == "Video") ? parts[1] : parts[0]
-                        album = parts[1]
-                        if let last = parts.last, last.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
-                            duration = last
-                        }
-                    } else if parts.count == 2 {
-                        artist = (parts[0] == "Song" || parts[0] == "Video") ? parts[1] : parts[0]
-                        if let last = parts.last, last.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
-                            duration = last
-                        }
-                    } else if parts.count == 1 {
-                        artist = parts[0]
+                    let cleanedParts = parts.filter { p in
+                        let lower = p.lowercased()
+                        return lower != "song" && lower != "video" && !lower.hasSuffix("plays") && !lower.hasSuffix("views")
+                    }
+                    var nonDurationParts = cleanedParts
+                    if let last = cleanedParts.last, last.range(of: #"^\d{1,2}:\d{2}"#, options: .regularExpression) != nil {
+                        duration = last
+                        nonDurationParts = Array(cleanedParts.dropLast())
+                    }
+
+                    if !parsedArtists.isEmpty {
+                        artist = parsedArtists.joined(separator: ", ")
+                    } else if let firstA = nonDurationParts.first {
+                        artist = firstA
+                    }
+                    if !detectedAlbum.isEmpty {
+                        album = detectedAlbum
+                    } else if nonDurationParts.count >= 2 && !isItemVideo {
+                        album = nonDurationParts[1]
                     }
                 }
 
+                let splitArtists = MusicMetadataEngine.shared.parsePrimaryAndFeaturedArtists(rawArtist: artist, rawTitle: title)
                 var thumb = "https://i.ytimg.com/vi/\(vid)/hqdefault.jpg"
                 if let thumbs = (((resp["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]],
                    let u = thumbs.last?["url"] as? String, !u.isEmpty {
@@ -445,7 +531,7 @@ struct YouTubeSearchEngine {
                     VideoItem(
                         id: vid,
                         title: title,
-                        channelName: artist,
+                        channelName: splitArtists.primary.isEmpty ? artist : splitArtists.primary,
                         channelAvatarUrl: thumb,
                         subscriberCount: isItemVideo ? "Music Video" : "Song Track",
                         thumbnailUrl: thumb,
@@ -455,10 +541,13 @@ struct YouTubeSearchEngine {
                         description: "\(title) - \(artist)",
                         likes: "100K",
                         isMusicTrack: true,
-                        artist: artist,
+                        artist: splitArtists.primary.isEmpty ? artist : splitArtists.primary,
                         album: album,
                         lyrics: "",
-                        category: "Music"
+                        category: isItemVideo ? "Music Video" : "Music",
+                        featuredArtists: splitArtists.featured.joined(separator: ", "),
+                        musicVideoType: musicVideoType,
+                        albumId: albumId
                     )
                 )
             }

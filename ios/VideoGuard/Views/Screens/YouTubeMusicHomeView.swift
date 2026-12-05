@@ -9,10 +9,7 @@ struct YouTubeMusicHomeView: View {
     @ObservedObject var userData = UserDataRepository.shared
     @ObservedObject var recEngine = RecommendationEngine.shared
 
-    @State private var selectedMood: String = ""
     @State private var isRefreshing = false
-
-    private let moods = VideoRepository.musicCategories
 
     private var smartFeed: SmartHomeFeed {
         recEngine.feedState
@@ -47,24 +44,92 @@ struct YouTubeMusicHomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     Color.clear.frame(height: 1).id("MUSIC_TOP")
 
-                    // Mood / Activity Filter Chips in Liquid Glass Style
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(moods, id: \.self) { mood in
-                                let isSelected = mood == selectedMood
-                                Button(action: {
-                                    selectedMood = isSelected ? "" : mood
-                                }) {
-                                    Text(mood)
-                                        .font(.system(size: 13, weight: isSelected ? .bold : .medium))
-                                        .foregroundColor(isSelected ? AppTheme.ytMusicChipActiveText : .white)
+                    // Section 0: SONG MIXES — 5 independently scrollable horizontal rows, 4 square covers visible at once
+                    if !smartFeed.songMixShelves.isEmpty {
+                        let screenWidth = UIScreen.main.bounds.width
+                        let mixCoverSize = min(max((screenWidth - 28 - 30) / 4, 72), 130)
+
+                        VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("MUSIC DISCOVERY")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundColor(Color(hex: 0x909090))
+                                Text("SONG MIXES")
+                                    .font(.system(size: 22, weight: .bold))
+                                    .foregroundColor(.white)
+                            }
+                            .padding(.horizontal, 14)
+
+                            ForEach(Array(smartFeed.songMixShelves.prefix(5))) { shelf in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(shelf.title)
+                                                .font(.system(size: 17, weight: .bold))
+                                                .foregroundColor(.white)
+                                                .lineLimit(1)
+                                            if !shelf.subtitle.isEmpty {
+                                                Text(shelf.subtitle)
+                                                    .font(.system(size: 11.5))
+                                                    .foregroundColor(Color(hex: 0x909090))
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer()
+                                        if let firstTrack = shelf.tracks.first {
+                                            Button(action: { onTrackSelected(firstTrack, shelf.tracks) }) {
+                                                Text("Play all")
+                                                    .font(.system(size: 12, weight: .semibold))
+                                                    .foregroundColor(AppTheme.ytMusicRedAccent)
+                                            }
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+
+                                    ScrollView(.horizontal, showsIndicators: false) {
+                                        HStack(spacing: 10) {
+                                            ForEach(shelf.tracks) { song in
+                                                let baseArt = song.artist.isEmpty ? song.channelName : song.artist
+                                                let artistDisp = song.featuredArtists.isEmpty ? baseArt : "\(baseArt) (feat. \(song.featuredArtists))"
+                                                VStack(alignment: .leading, spacing: 5) {
+                                                    DoubleTapLikeArtwork(
+                                                        track: song,
+                                                        onSingleTap: { onTrackSelected(song, shelf.tracks) }
+                                                    ) {
+                                                        CachedArtworkView(
+                                                            url: song.thumbnailUrl,
+                                                            videoId: song.id,
+                                                            cornerRadius: 8
+                                                        )
+                                                        .frame(width: mixCoverSize, height: mixCoverSize)
+                                                    }
+                                                    .songContextMenu(
+                                                        track: song,
+                                                        queue: shelf.tracks,
+                                                        onPlay: onTrackSelected,
+                                                        onAlbumClick: onPlaylistClick
+                                                    )
+
+                                                    Text(song.title)
+                                                        .font(.system(size: 12, weight: .medium))
+                                                        .foregroundColor(.white)
+                                                        .lineLimit(1)
+                                                        .frame(width: mixCoverSize, alignment: .leading)
+
+                                                    Text(artistDisp)
+                                                        .font(.system(size: 10.5))
+                                                        .foregroundColor(Color(hex: 0x909090))
+                                                        .lineLimit(1)
+                                                        .frame(width: mixCoverSize, alignment: .leading)
+                                                }
+                                            }
+                                        }
                                         .padding(.horizontal, 14)
-                                        .padding(.vertical, 8)
-                                        .liquidGlassPill(isSelected: isSelected, activeColor: .white)
+                                    }
                                 }
                             }
                         }
-                        .padding(.horizontal, 14)
                     }
 
                     if isRefreshing {
@@ -81,11 +146,11 @@ struct YouTubeMusicHomeView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(!selectedMood.isEmpty ? selectedMood.uppercased() : "MADE FOR YOU")
+                                Text("MADE FOR YOU")
                                     .font(.system(size: 11, weight: .bold))
                                     .tracking(0.8)
                                     .foregroundColor(Color(hex: 0x909090))
-                                Text(!selectedMood.isEmpty ? "\(selectedMood) Mix" : "Made For You")
+                                Text("Made For You")
                                     .font(.system(size: 22, weight: .bold))
                                     .foregroundColor(.white)
                             }
@@ -95,7 +160,7 @@ struct YouTubeMusicHomeView: View {
                                     guard !isRefreshing else { return }
                                     Task {
                                         isRefreshing = true
-                                        await recEngine.refreshHomeFeed(selectedMood: selectedMood.isEmpty ? nil : selectedMood, forceRefresh: true)
+                                        await recEngine.refreshHomeFeed(selectedMood: nil, forceRefresh: true)
                                         isRefreshing = false
                                     }
                                 }) {
@@ -141,14 +206,17 @@ struct YouTubeMusicHomeView: View {
                             ForEach(madeForYouList.prefix(8)) { track in
                                 Button(action: { onTrackSelected(track, [track]) }) {
                                     HStack(spacing: 12) {
-                                        AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                                            image.resizable().aspectRatio(contentMode: .fill)
-                                        } placeholder: {
-                                            Rectangle().fill(AppTheme.ytMusicCardBg)
+                                        DoubleTapLikeArtwork(
+                                            track: track,
+                                            onSingleTap: { onTrackSelected(track, madeForYouList) }
+                                        ) {
+                                            CachedArtworkView(
+                                                url: track.thumbnailUrl,
+                                                videoId: track.id,
+                                                cornerRadius: 6
+                                            )
+                                            .frame(width: 52, height: 52)
                                         }
-                                        .frame(width: 52, height: 52)
-                                        .cornerRadius(6)
-                                        .clipped()
 
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(track.title)
@@ -327,14 +395,17 @@ struct YouTubeMusicHomeView: View {
                                     ForEach(because.tracks) { track in
                                         Button(action: { onTrackSelected(track, [track]) }) {
                                             VStack(alignment: .leading, spacing: 6) {
-                                                AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                                                    image.resizable().aspectRatio(contentMode: .fill)
-                                                } placeholder: {
-                                                    Rectangle().fill(AppTheme.ytMusicCardBg)
+                                                DoubleTapLikeArtwork(
+                                                    track: track,
+                                                    onSingleTap: { onTrackSelected(track, because.tracks) }
+                                                ) {
+                                                    CachedArtworkView(
+                                                        url: track.thumbnailUrl,
+                                                        videoId: track.id,
+                                                        cornerRadius: 10
+                                                    )
+                                                    .frame(width: 130, height: 130)
                                                 }
-                                                .frame(width: 130, height: 130)
-                                                .cornerRadius(10)
-                                                .clipped()
 
                                                 Text(track.title)
                                                     .font(.system(size: 13, weight: .medium))
@@ -374,14 +445,17 @@ struct YouTubeMusicHomeView: View {
                                 ForEach(listenAgain) { track in
                                     Button(action: { onTrackSelected(track, [track]) }) {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                                                image.resizable().aspectRatio(contentMode: .fill)
-                                            } placeholder: {
-                                                Rectangle().fill(AppTheme.ytMusicCardBg)
+                                            DoubleTapLikeArtwork(
+                                                track: track,
+                                                onSingleTap: { onTrackSelected(track, listenAgain) }
+                                            ) {
+                                                CachedArtworkView(
+                                                    url: track.thumbnailUrl,
+                                                    videoId: track.id,
+                                                    cornerRadius: 10
+                                                )
+                                                .frame(width: 130, height: 130)
                                             }
-                                            .frame(width: 130, height: 130)
-                                            .cornerRadius(10)
-                                            .clipped()
 
                                             Text(track.title)
                                                 .font(.system(size: 13, weight: .medium))
@@ -427,14 +501,17 @@ struct YouTubeMusicHomeView: View {
                                     ForEach(smartFeed.hiddenGems) { track in
                                         Button(action: { onTrackSelected(track, [track]) }) {
                                             VStack(alignment: .leading, spacing: 6) {
-                                                AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                                                    image.resizable().aspectRatio(contentMode: .fill)
-                                                } placeholder: {
-                                                    Rectangle().fill(AppTheme.ytMusicCardBg)
+                                                DoubleTapLikeArtwork(
+                                                    track: track,
+                                                    onSingleTap: { onTrackSelected(track, because.tracks) }
+                                                ) {
+                                                    CachedArtworkView(
+                                                        url: track.thumbnailUrl,
+                                                        videoId: track.id,
+                                                        cornerRadius: 10
+                                                    )
+                                                    .frame(width: 130, height: 130)
                                                 }
-                                                .frame(width: 130, height: 130)
-                                                .cornerRadius(10)
-                                                .clipped()
 
                                                 Text(track.title)
                                                     .font(.system(size: 13, weight: .medium))
@@ -478,14 +555,17 @@ struct YouTubeMusicHomeView: View {
                                             .foregroundColor(AppTheme.ytMusicTextSecondary)
                                             .frame(width: 24)
 
-                                        AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                                            image.resizable().aspectRatio(contentMode: .fill)
-                                        } placeholder: {
-                                            Rectangle().fill(AppTheme.ytMusicCardBg)
+                                        DoubleTapLikeArtwork(
+                                            track: track,
+                                            onSingleTap: { onTrackSelected(track, syncEngine.musicFeed.trendingCharts) }
+                                        ) {
+                                            CachedArtworkView(
+                                                url: track.thumbnailUrl,
+                                                videoId: track.id,
+                                                cornerRadius: 6
+                                            )
+                                            .frame(width: 48, height: 48)
                                         }
-                                        .frame(width: 48, height: 48)
-                                        .cornerRadius(6)
-                                        .clipped()
 
                                         VStack(alignment: .leading, spacing: 2) {
                                             Text(track.title)
@@ -517,8 +597,8 @@ struct YouTubeMusicHomeView: View {
                 .padding(.top, 8)
             }
             .refreshable {
-                _ = await syncEngine.fetchMusicHomeFeed(mood: selectedMood.isEmpty ? nil : selectedMood)
-                _ = await recEngine.refreshHomeFeed(selectedMood: selectedMood.isEmpty ? nil : selectedMood, forceRefresh: true)
+                _ = await syncEngine.fetchMusicHomeFeed(mood: nil)
+                _ = await recEngine.refreshHomeFeed(selectedMood: nil, forceRefresh: true)
             }
             .onChange(of: scrollToTopTrigger) { _ in
                 withAnimation {
@@ -526,10 +606,10 @@ struct YouTubeMusicHomeView: View {
                 }
             }
         }
-        .task(id: selectedMood) {
+        .task {
             isRefreshing = true
-            _ = await syncEngine.fetchMusicHomeFeed(mood: selectedMood.isEmpty ? nil : selectedMood)
-            _ = await recEngine.refreshHomeFeed(selectedMood: selectedMood.isEmpty ? nil : selectedMood)
+            _ = await syncEngine.fetchMusicHomeFeed(mood: nil)
+            _ = await recEngine.refreshHomeFeed(selectedMood: nil)
             isRefreshing = false
         }
     }

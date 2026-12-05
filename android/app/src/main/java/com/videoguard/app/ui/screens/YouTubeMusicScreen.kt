@@ -61,8 +61,6 @@ fun YouTubeMusicScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var selectedMood by remember { mutableStateOf("") }
-    val moods = VideoRepository.musicCategories
 
     val smartFeed by RecommendationEngine.feedState.collectAsState()
     val userHistory by UserDataRepository.history.collectAsState()
@@ -86,23 +84,15 @@ fun YouTubeMusicScreen(
         )
     }
 
-    // Re-fetch music feed whenever mood changes
-    LaunchedEffect(selectedMood) {
-        isRefreshing = true
-        YouTubeSyncEngine.fetchMusicHomeFeed(selectedMood.ifBlank { null })
-        RecommendationEngine.refreshHomeFeed(selectedMood.ifBlank { null }, forceRefresh = true)
-        isRefreshing = false
-    }
-
     // Initial load and updates on user history or Google/Spotify connection
     LaunchedEffect(userHistory.size, userPlaylists.size, isSpotifyConnected, currentAccount?.id) {
         if (isSpotifyConnected && spotifyTasteTracks.isEmpty()) {
             coroutineScope.launch { SpotifyConnectEngine.syncAll() }
         }
-        if (selectedMood.isBlank()) {
-            YouTubeSyncEngine.fetchMusicHomeFeed(null)
-            RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
-        }
+        isRefreshing = true
+        YouTubeSyncEngine.fetchMusicHomeFeed(null)
+        RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
+        isRefreshing = false
     }
 
     val listState = rememberLazyListState()
@@ -122,32 +112,116 @@ fun YouTubeMusicScreen(
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-        // Mood / Activity Filter Chips in Liquid Glass Style
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                moods.forEach { mood ->
-                    val isSelected = mood == selectedMood
-                    Box(
+        // Section 0: SONG MIXES — 5 horizontally scrollable shelves, 4 visible square covers across screen width
+        if (smartFeed.songMixShelves.isNotEmpty()) {
+            item(key = "song_mixes_header") {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(
+                        text = "MUSIC DISCOVERY",
+                        color = Color(0xFF909090),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    Text(
+                        text = "SONG MIXES",
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            items(smartFeed.songMixShelves.take(5), key = { it.id }) { shelf ->
+                Column(modifier = Modifier.padding(bottom = 18.dp)) {
+                    Row(
                         modifier = Modifier
-                            .liquidGlassPill(isSelected = isSelected, activeColor = YTMusicRedAccent)
-                            .clickable {
-                                selectedMood = if (isSelected) "" else mood
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = mood,
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else Color(0xFFD4D4E2)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = shelf.title,
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (shelf.subtitle.isNotBlank()) {
+                                Text(
+                                    text = shelf.subtitle,
+                                    color = Color(0xFF909090),
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (shelf.tracks.isNotEmpty()) {
+                            TextButton(
+                                onClick = { onTrackSelected(shelf.tracks.first(), shelf.tracks) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Play all", color = YTMusicRedAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val coverSize = ((maxWidth - 28.dp - 30.dp) / 4f).coerceIn(72.dp, 130.dp)
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(shelf.tracks, key = { "${shelf.id}_${it.id}" }) { song ->
+                                val baseArt = song.artist.ifBlank { song.channelName }
+                                val displayArtist = if (song.featuredArtists.isNotBlank()) "$baseArt (feat. ${song.featuredArtists})" else baseArt
+                                Column(modifier = Modifier.width(coverSize)) {
+                                    com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                        track = song,
+                                        heartSize = 28.dp,
+                                        onSingleTap = { onTrackSelected(song, shelf.tracks) },
+                                        onLongPress = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            longPressedTrack = song to shelf.tracks
+                                        },
+                                        modifier = Modifier
+                                            .size(coverSize)
+                                            .aspectRatio(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF1F202B))
+                                    ) {
+                                        AsyncImage(
+                                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
+                                            contentDescription = song.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Text(
+                                        text = song.title,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = displayArtist,
+                                        color = Color(0xFF909090),
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -163,14 +237,14 @@ fun YouTubeMusicScreen(
                 ) {
                     Column {
                         Text(
-                            text = if (selectedMood.isNotBlank()) selectedMood.uppercase() else "MADE FOR YOU",
+                            text = "MADE FOR YOU",
                             color = Color(0xFF909090),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp
                         )
                         Text(
-                            text = if (selectedMood.isNotBlank()) "$selectedMood Mix" else "Made For You",
+                            text = "Made For You",
                             color = Color.White,
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Bold
@@ -186,8 +260,8 @@ fun YouTubeMusicScreen(
                                     if (!isRefreshing) {
                                         coroutineScope.launch {
                                             isRefreshing = true
-                                            YouTubeSyncEngine.fetchMusicHomeFeed(selectedMood.ifBlank { null })
-                                            RecommendationEngine.refreshHomeFeed(selectedMood.ifBlank { null }, forceRefresh = true)
+                                            YouTubeSyncEngine.fetchMusicHomeFeed(null)
+                                            RecommendationEngine.refreshHomeFeed(null, forceRefresh = true)
                                             isRefreshing = false
                                             Toast.makeText(context, "Recommendations refreshed with new songs", Toast.LENGTH_SHORT).show()
                                         }
@@ -732,7 +806,7 @@ fun YouTubeMusicScreen(
                 MusicDiscoveryService.markNotInterested(track)
                 selectedTrackForOptions = null
                 coroutineScope.launch {
-                    RecommendationEngine.refreshHomeFeed(selectedMood.ifBlank { null }, forceRefresh = true)
+                    RecommendationEngine.refreshHomeFeed(null, forceRefresh = true)
                     Toast.makeText(context, "Got it, we will recommend less like this", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -973,14 +1047,22 @@ private fun SmartTrackRow(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = track.thumbnailUrl,
-            contentDescription = track.title,
-            contentScale = ContentScale.Crop,
+        com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+            track = track,
+            heartSize = 24.dp,
+            onSingleTap = onClick,
+            onLongPress = onLongClick,
             modifier = Modifier
                 .size(50.dp)
                 .clip(RoundedCornerShape(6.dp))
-        )
+        ) {
+            AsyncImage(
+                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         Spacer(modifier = Modifier.width(12.dp))
 
@@ -1148,14 +1230,22 @@ private fun AlbumCard(
                 onLongClick = onLongClick
             )
     ) {
-        AsyncImage(
-            model = track.thumbnailUrl,
-            contentDescription = track.album,
-            contentScale = ContentScale.Crop,
+        com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+            track = track,
+            heartSize = 36.dp,
+            onSingleTap = onClick,
+            onLongPress = onLongClick,
             modifier = Modifier
                 .size(140.dp)
                 .clip(RoundedCornerShape(8.dp))
-        )
+        ) {
+            AsyncImage(
+                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                contentDescription = track.album,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = track.title,

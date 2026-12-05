@@ -161,36 +161,25 @@ struct MusicPlayerView: View {
                                     .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
                             )
                         } else {
-                            AsyncImage(url: URL(string: track.thumbnailUrl)) { phase in
-                                switch phase {
-                                case .success(let image):
-                                    image
-                                        .resizable()
-                                        .aspectRatio(contentMode: .fill)
-                                case .failure:
-                                    ZStack {
-                                        Rectangle().fill(AppTheme.ytMusicCardBg)
-                                        Image(systemName: "music.note")
-                                            .font(.system(size: 40))
-                                            .foregroundColor(.white.opacity(0.35))
+                            DoubleTapLikeArtwork(
+                                track = track,
+                                onSingleTap = {
+                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                        showInPlayerLyrics = true
                                     }
-                                case .empty:
-                                    Rectangle().fill(AppTheme.ytMusicCardBg)
-                                @unknown default:
-                                    Rectangle().fill(AppTheme.ytMusicCardBg)
                                 }
-                            }
-                            .frame(width: artSize, height: artSize)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                            )
-                            .shadow(color: Color(hex: 0xFF1744, alpha: 0.35), radius: 22, x: 0, y: 10)
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                    showInPlayerLyrics = true
-                                }
+                            ) {
+                                CachedArtworkView(
+                                    url: track.thumbnailUrl,
+                                    videoId: track.id,
+                                    cornerRadius: 16
+                                )
+                                .frame(width: artSize, height: artSize)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                                )
+                                .shadow(color: Color(hex: 0xFF1744, alpha: 0.35), radius: 22, x: 0, y: 10)
                             }
                         }
 
@@ -226,7 +215,9 @@ struct MusicPlayerView: View {
                                 .foregroundColor(.white)
                                 .lineLimit(1)
 
-                            Text(track.artist.isEmpty ? track.channelName : track.artist)
+                            let primaryDisp = track.artist.isEmpty ? track.channelName : track.artist
+                            let featDisp = track.featuredArtists.isEmpty ? "" : " • feat. \(track.featuredArtists)"
+                            Text("\(primaryDisp)\(featDisp)")
                                 .font(.system(size: 14))
                                 .foregroundColor(Color(hex: 0xAAAAAA))
                                 .lineLimit(1)

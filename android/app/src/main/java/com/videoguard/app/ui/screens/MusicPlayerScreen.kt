@@ -1025,11 +1025,17 @@ fun MusicPlayerScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Box(
+                            com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                track = itemTrack,
+                                heartSize = 46.dp,
+                                onSingleTap = { showInPlayerLyrics = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .padding(horizontal = 34.dp)
                                     .aspectRatio(1f)
                                     .graphicsLayer {
+                                        val scale = androidx.compose.ui.util.lerp(0.88f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
+                                        val alpha = androidx.compose.ui.util.lerp(0.45f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
                                         scaleX = scale
                                         scaleY = scale
                                         this.alpha = alpha
@@ -1041,9 +1047,6 @@ fun MusicPlayerScreen(
                                     )
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(Color(0xFF161616))
-                                    .clickable {
-                                        showInPlayerLyrics = true
-                                    }
                             ) {
                                 AsyncImage(
                                     model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(itemTrack.thumbnailUrl, itemTrack.id),
@@ -1195,8 +1198,15 @@ fun MusicPlayerScreen(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    val primaryDisplay = track.artist.ifEmpty { track.channelName }
+                    val featuredList = track.featuredArtists.split(",").map { it.trim() }.filter { it.isNotBlank() }
+                    val artistSubtitle = if (featuredList.isNotEmpty()) {
+                        "$primaryDisplay • feat. ${featuredList.joinToString(", ")}"
+                    } else {
+                        primaryDisplay
+                    }
                     Text(
-                        text = track.artist.ifEmpty { track.channelName },
+                        text = artistSubtitle,
                         color = Color(0xFFAAAAAA),
                         fontSize = 14.sp,
                         maxLines = 1,

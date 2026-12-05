@@ -24,5 +24,11 @@ data class VideoItem(
     val originalArtworkUrl: String = "",
     val spotifyTrackId: String = "",
     val matchedYouTubeId: String = "",
-    val matchedYouTubeTitle: String = ""
+    val matchedYouTubeTitle: String = "",
+    val featuredArtists: String = "",
+    val releaseType: String = "",
+    val musicVideoType: String = "",
+    val isrc: String = "",
+    val albumId: String = "",
+    val releaseYear: String = ""
 )

@@ -1,11 +1,19 @@
 import Foundation
 import Combine
 
+struct SongMixShelf: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let tracks: [VideoItem]
+}
+
 struct SmartHomeFeed: Equatable {
     var madeForYou: [VideoItem] = []
     var recommendedForYou: [VideoItem] = []
     var discoverWeekly: [VideoItem] = []
     var dailyMixes: [DailyMix] = []
+    var songMixShelves: [SongMixShelf] = []
     var becauseYouListenedTo: (artist: String, tracks: [VideoItem])? = nil
     var yourFavouriteGenres: [(genre: String, tracks: [VideoItem])] = []
     var continueListening: [VideoItem] = []
@@ -22,6 +30,7 @@ struct SmartHomeFeed: Equatable {
             lhs.recommendedForYou == rhs.recommendedForYou &&
             lhs.discoverWeekly == rhs.discoverWeekly &&
             lhs.dailyMixes == rhs.dailyMixes &&
+            lhs.songMixShelves == rhs.songMixShelves &&
             lhs.continueListening == rhs.continueListening &&
             lhs.yourMostPlayed == rhs.yourMostPlayed &&
             lhs.recentlyDiscovered == rhs.recentlyDiscovered &&
@@ -315,12 +324,75 @@ final class RecommendationEngine: ObservableObject {
                 excludedKeys: placedCanonicalKeys
             )
         )
-        
+
+        var shelfUsedKeys = Set<String>()
+        func buildMixRow(_ sources: [VideoItem], minTarget: Int = 8, maxItems: Int = 12) -> [VideoItem] {
+            var picked: [VideoItem] = []
+            var seenIds = Set<String>()
+            let fallbackTracks = VideoRepository.getMusicTracks()
+            let combinedPool = (sources + candidatePool + fallbackTracks).filter { seenIds.insert($0.id).inserted }
+            for item in combinedPool {
+                if picked.count >= maxItems { break }
+                if profile.isTrackHidden(item.id) || item.id.hasPrefix("channel_") { continue }
+                let artistVal = item.artist.isEmpty ? item.channelName : item.artist
+                let k = "\(MusicMetadataEngine.shared.normalizeMatchKey(item.title)):::\(MusicMetadataEngine.shared.normalizeMatchKey(artistVal))"
+                if k.count > 3 && shelfUsedKeys.insert(k).inserted {
+                    picked.append(item)
+                }
+            }
+            if picked.count < minTarget {
+                for fb in fallbackTracks {
+                    if picked.count >= minTarget { break }
+                    if !picked.contains(where: { $0.id == fb.id }) { picked.append(fb) }
+                }
+            }
+            return picked
+        }
+
+        let listeningSources = (becauseYouListenedPair?.tracks ?? []) + mostPlayed + continueListening + Array(dynamicDiscoveryTracks.dropFirst(min(4, dynamicDiscoveryTracks.count)))
+        let popularSources = YouTubeSyncEngine.shared.musicFeed.trendingCharts + trendingInGenre + VideoRepository.getMusicTracks().shuffled()
+        let discoverSources = discoverWeeklyTracks + hiddenGems + recentlyDiscovered
+        let dailyMixSources = dailyMixes.flatMap { $0.tracks } + likedPlaylist + spotifyPlaylistTracks + genreSections.flatMap { $0.tracks }
+
+        let songMixShelves: [SongMixShelf] = [
+            SongMixShelf(
+                id: "mix_recommended",
+                title: "Recommended for You",
+                subtitle: "Tailored to your taste",
+                tracks: buildMixRow(cleanRecommended + cleanMadeForYou)
+            ),
+            SongMixShelf(
+                id: "mix_listening",
+                title: "Based on Your Listening",
+                subtitle: becauseYouListenedPair != nil ? "Inspired by \(becauseYouListenedPair!.artist)" : "Inspired by your recent plays",
+                tracks: buildMixRow(listeningSources)
+            ),
+            SongMixShelf(
+                id: "mix_popular",
+                title: "Popular Right Now",
+                subtitle: "Top charts & trending tracks",
+                tracks: buildMixRow(popularSources)
+            ),
+            SongMixShelf(
+                id: "mix_discover",
+                title: "Discover New Music",
+                subtitle: "Fresh releases & similar artists",
+                tracks: buildMixRow(discoverSources)
+            ),
+            SongMixShelf(
+                id: "mix_daily",
+                title: "Your Daily Mix",
+                subtitle: "Mixed for non-stop listening",
+                tracks: buildMixRow(dailyMixSources)
+            )
+        ]
+
         let finalFeed = SmartHomeFeed(
             madeForYou: cleanMadeForYou,
             recommendedForYou: cleanRecommended,
             discoverWeekly: discoverWeeklyTracks,
             dailyMixes: dailyMixes,
+            songMixShelves: songMixShelves,
             becauseYouListenedTo: becauseYouListenedPair,
             yourFavouriteGenres: genreSections,
             continueListening: continueListening,
@@ -405,8 +477,21 @@ final class RecommendationEngine: ObservableObject {
                 score += 0.15
             }
 
-            if isMusicOnly && (item.isMusicTrack || (!albumLower.isEmpty && albumLower != "single")) {
-                score += 0.08
+            if isMusicOnly {
+                let asksVideo = qLower.contains("video") || qLower.contains(" mv") || qLower.contains("visual")
+                let isAtvAudio = item.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+                    (item.views.caseInsensitiveCompare("Song") == .orderedSame && item.musicVideoType != "MUSIC_VIDEO_TYPE_OMV" && item.musicVideoType != "MUSIC_VIDEO_TYPE_UGC")
+                let isOmvVideo = item.musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+                    item.musicVideoType == "MUSIC_VIDEO_TYPE_UGC" ||
+                    item.views.caseInsensitiveCompare("Video") == .orderedSame ||
+                    item.category.caseInsensitiveCompare("Music Video") == .orderedSame
+                if !asksVideo {
+                    if isAtvAudio { score += 0.95 }
+                    if isOmvVideo { score -= 0.70 }
+                }
+                if item.isMusicTrack || (!albumLower.isEmpty && albumLower != "single") {
+                    score += 0.14
+                }
             }
 
             return (item, score)

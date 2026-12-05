@@ -92,50 +92,104 @@ object YouTubeSearchEngine {
         if (isMusicOnly) VideoRepository.searchMusic(query) else VideoRepository.searchVideos(query)
     }
 
-    suspend fun searchYouTubeMusicSongs(query: String): List<VideoItem> = withContext(Dispatchers.IO) {
-        val outList = mutableListOf<VideoItem>()
-        try {
-            val url = URL("https://music.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8")
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 7000
-                readTimeout = 7000
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
-                setRequestProperty("Origin", "https://music.youtube.com")
-                setRequestProperty("Referer", "https://music.youtube.com/")
-                setRequestProperty("X-YouTube-Client-Name", "67")
-                setRequestProperty("X-YouTube-Client-Version", "1.20240101.01.00")
-                doOutput = true
-            }
+    suspend fun searchYouTubeMusicSongs(query: String, filterParams: String? = null): List<VideoItem> = withContext(Dispatchers.IO) {
+        val songsList = mutableListOf<VideoItem>()
+        val generalList = mutableListOf<VideoItem>()
 
-            // Do not use restrictive params so all official releases, official videos,
-            // and songs across Indian, Hip Hop, and Indie tracks are returned
-            val payload = JSONObject().apply {
-                put("context", JSONObject().apply {
-                    put("client", JSONObject().apply {
-                        put("clientName", "WEB_REMIX")
-                        put("clientVersion", "1.20240101.01.00")
-                        put("hl", "en")
-                        put("gl", "IN")
+        fun executeSearch(paramsValue: String?, target: MutableList<VideoItem>) {
+            try {
+                val url = URL("https://music.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 7000
+                    readTimeout = 7000
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+                    setRequestProperty("Origin", "https://music.youtube.com")
+                    setRequestProperty("Referer", "https://music.youtube.com/")
+                    setRequestProperty("X-YouTube-Client-Name", "67")
+                    setRequestProperty("X-YouTube-Client-Version", "1.20240101.01.00")
+                    doOutput = true
+                }
+                val payload = JSONObject().apply {
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB_REMIX")
+                            put("clientVersion", "1.20240101.01.00")
+                            put("hl", "en")
+                            put("gl", "IN")
+                        })
                     })
-                })
-                put("query", query)
+                    put("query", query)
+                    if (!paramsValue.isNullOrBlank()) {
+                        put("params", paramsValue)
+                    }
+                }
+                conn.outputStream.use { os -> os.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode == 200) {
+                    val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
+                    val root = JSONObject(jsonStr)
+                    parseMusicSearchResponse(root, target, query)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            if (conn.responseCode == 200) {
-                val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
-                val root = JSONObject(jsonStr)
-                parseMusicSearchResponse(root, outList, query)
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
         }
-        outList
+
+        if (!filterParams.isNullOrBlank()) {
+            executeSearch(filterParams, songsList)
+            return@withContext songsList
+        }
+
+        // Parallel fetch: Official studio Audio Songs (Songs filter) + unfiltered Music shelf (includes Top Result & Music Videos)
+        val t1 = Thread { executeSearch("EgWKAQIIAWoKEAMQBBAJEAoQBQ==", songsList) }
+        val t2 = Thread { executeSearch(null, generalList) }
+        t1.start(); t2.start()
+        t1.join(6500L); t2.join(6500L)
+
+        // Merge: prioritize Official Audio (MUSIC_VIDEO_TYPE_ATV / Song), deduplicate duplicate recordings cleanly,
+        // and place genuine Music Videos after Audio Songs so Music Mode feels genuinely music-first.
+        val merged = (songsList + generalList).distinctBy { it.id }
+        val seenRecordings = HashSet<String>()
+        val audioBucket = mutableListOf<VideoItem>()
+        val videoBucket = mutableListOf<VideoItem>()
+
+        for (item in merged) {
+            if (item.category == "Album" || item.category == "Channel") {
+                audioBucket.add(item)
+                continue
+            }
+            val isOfficialAudio = item.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+                (item.views.equals("Song", true) && item.musicVideoType != "MUSIC_VIDEO_TYPE_OMV" && item.musicVideoType != "MUSIC_VIDEO_TYPE_UGC")
+            val normKey = "${MusicMetadataEngine.normalizeMatchKey(item.title)}:::${MusicMetadataEngine.normalizeMatchKey(item.artist.ifBlank { item.channelName })}"
+            if (isOfficialAudio) {
+                seenRecordings.add(normKey)
+                audioBucket.add(item)
+            } else {
+                videoBucket.add(item)
+            }
+        }
+
+        val uniqueVideos = videoBucket.filter { v ->
+            val normKey = "${MusicMetadataEngine.normalizeMatchKey(v.title)}:::${MusicMetadataEngine.normalizeMatchKey(v.artist.ifBlank { v.channelName })}"
+            normKey !in seenRecordings || audioBucket.isEmpty()
+        }
+
+        val ordered = audioBucket + uniqueVideos
+        if (ordered.isNotEmpty()) {
+            val headLimit = minOf(3, ordered.size)
+            val enrichedHead = ordered.take(headLimit).map { trk ->
+                if (trk.isMusicTrack && trk.category != "Album" && trk.views != "Video") {
+                    try {
+                        MusicMetadataEngine.enrichTrack(trk)
+                    } catch (_: Exception) {
+                        trk
+                    }
+                } else trk
+            }
+            return@withContext enrichedHead + ordered.drop(headLimit)
+        }
+        ordered
     }
 
     private fun parseMusicSearchResponse(root: JSONObject, outList: MutableList<VideoItem>, query: String) {
@@ -281,8 +335,34 @@ object YouTubeSearchEngine {
 
                 var artist = "YouTube Music"
                 var album = "Single"
+                var albumId = ""
                 var duration = "3:30"
+                var musicVideoType = ""
                 var isItemVideo = false
+
+                // Extract InnerTube musicVideoType directly from watchEndpoint
+                if (flexCols.length() > 0) {
+                    val runs0 = flexCols.optJSONObject(0)
+                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                        ?.optJSONObject("text")?.optJSONArray("runs")
+                    musicVideoType = runs0?.optJSONObject(0)
+                        ?.optJSONObject("navigationEndpoint")
+                        ?.optJSONObject("watchEndpoint")
+                        ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                        ?.optJSONObject("watchEndpointMusicConfig")
+                        ?.optString("musicVideoType", "").orEmpty()
+                }
+                if (musicVideoType.isBlank()) {
+                    musicVideoType = resp.optJSONObject("overlay")
+                        ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                        ?.optJSONObject("content")
+                        ?.optJSONObject("musicPlayButtonRenderer")
+                        ?.optJSONObject("playNavigationEndpoint")
+                        ?.optJSONObject("watchEndpoint")
+                        ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                        ?.optJSONObject("watchEndpointMusicConfig")
+                        ?.optString("musicVideoType", "").orEmpty()
+                }
 
                 if (flexCols.length() > 1) {
                     val runs1 = flexCols.optJSONObject(1)
@@ -290,9 +370,21 @@ object YouTubeSearchEngine {
                         ?.optJSONObject("text")?.optJSONArray("runs")
                     if (runs1 != null) {
                         val parts = mutableListOf<String>()
+                        val parsedArtists = mutableListOf<String>()
+                        var detectedAlbum = ""
                         var curPart = StringBuilder()
                         for (r in 0 until runs1.length()) {
-                            val txt = runs1.optJSONObject(r)?.optString("text") ?: ""
+                            val runObj = runs1.optJSONObject(r)
+                            val txt = runObj?.optString("text") ?: ""
+                            val bid = runObj?.optJSONObject("navigationEndpoint")
+                                ?.optJSONObject("browseEndpoint")
+                                ?.optString("browseId", "").orEmpty()
+                            if (bid.startsWith("MPREb_") && txt.isNotBlank()) {
+                                detectedAlbum = txt.trim()
+                                albumId = bid
+                            } else if ((bid.startsWith("UC") || bid.startsWith("MPLA")) && txt.isNotBlank()) {
+                                parsedArtists.add(txt.trim())
+                            }
                             if (txt == " • " || txt == "•") {
                                 if (curPart.isNotBlank()) {
                                     parts.add(curPart.toString().trim())
@@ -306,27 +398,47 @@ object YouTubeSearchEngine {
                             parts.add(curPart.toString().trim())
                         }
 
-                        // Skip pure artist profile items with no track duration
                         if (parts.isNotEmpty() && parts[0].equals("Artist", ignoreCase = true)) {
                             continue
                         }
 
-                        isItemVideo = parts.isNotEmpty() && parts[0].equals("Video", ignoreCase = true)
-                        if (parts.size >= 3) {
-                            artist = if (parts[0] in listOf("Song", "Video")) parts[1] else parts[0]
-                            album = parts[1]
-                            val last = parts.last()
-                            if (last.matches(Regex("""^\d{1,2}:\d{2}(?::\d{2})?$"""))) duration = last
-                        } else if (parts.size == 2) {
-                            artist = if (parts[0] in listOf("Song", "Video")) parts[1] else parts[0]
-                            val last = parts.last()
-                            if (last.matches(Regex("""^\d{1,2}:\d{2}(?::\d{2})?$"""))) duration = last
-                        } else if (parts.size == 1) {
-                            artist = parts[0]
+                        val hasVideoLabel = parts.isNotEmpty() && parts[0].equals("Video", ignoreCase = true)
+                        isItemVideo = when (musicVideoType) {
+                            "MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_UGC" -> true
+                            "MUSIC_VIDEO_TYPE_ATV" -> false
+                            else -> hasVideoLabel
+                        }
+
+                        // Filter type markers ("Song"/"Video") & playback views ("1.2M plays") so artist and album never overwrite each other
+                        val cleanedParts = parts.filterNot { p ->
+                            p.equals("Song", true) || p.equals("Video", true) ||
+                                p.endsWith("plays", true) || p.endsWith("views", true)
+                        }
+                        val lastToken = cleanedParts.lastOrNull().orEmpty()
+                        val nonDurationParts = if (lastToken.matches(Regex("""^\d{1,2}:\d{2}(?::\d{2})?$"""))) {
+                            duration = lastToken
+                            cleanedParts.dropLast(1)
+                        } else {
+                            cleanedParts
+                        }
+
+                        if (parsedArtists.isNotEmpty()) {
+                            artist = parsedArtists.joinToString(", ")
+                        } else if (nonDurationParts.isNotEmpty()) {
+                            artist = nonDurationParts[0]
+                        }
+                        if (detectedAlbum.isNotBlank()) {
+                            album = detectedAlbum
+                        } else if (nonDurationParts.size >= 2 && !isItemVideo) {
+                            album = nonDurationParts[1]
                         }
                     }
                 }
 
+                val (parsedPrimary, parsedFeat) = MusicMetadataEngine.parsePrimaryAndFeaturedArtists(
+                    rawArtist = artist,
+                    rawTitle = title
+                )
                 var thumb = "https://img.youtube.com/vi/$vid/hqdefault.jpg"
                 val thumbs = resp.optJSONObject("thumbnail")
                     ?.optJSONObject("musicThumbnailRenderer")
@@ -344,7 +456,7 @@ object YouTubeSearchEngine {
                     VideoItem(
                         id = vid,
                         title = title,
-                        channelName = artist,
+                        channelName = parsedPrimary.ifBlank { artist },
                         channelAvatarUrl = thumb,
                         subscriberCount = if (isItemVideo) "Music Video" else "Song Track",
                         thumbnailUrl = thumb,
@@ -354,10 +466,13 @@ object YouTubeSearchEngine {
                         description = "$title - $artist",
                         likes = "100K",
                         isMusicTrack = true,
-                        artist = artist,
+                        artist = parsedPrimary.ifBlank { artist },
                         album = album,
                         lyrics = "",
-                        category = "Music"
+                        category = if (isItemVideo) "Music Video" else "Music",
+                        featuredArtists = parsedFeat.joinToString(", "),
+                        musicVideoType = musicVideoType,
+                        albumId = albumId
                     )
                 )
             }

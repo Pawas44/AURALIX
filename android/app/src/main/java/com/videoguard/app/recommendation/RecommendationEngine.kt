@@ -12,11 +12,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
+data class SongMixShelf(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val tracks: List<VideoItem>
+)
+
 data class SmartHomeFeed(
     val madeForYou: List<VideoItem> = emptyList(),
     val recommendedForYou: List<VideoItem> = emptyList(),
     val discoverWeekly: List<VideoItem> = emptyList(),
     val dailyMixes: List<DailyMix> = emptyList(),
+    val songMixShelves: List<SongMixShelf> = emptyList(),
     val becauseYouListenedTo: Pair<String, List<VideoItem>>? = null,
     val yourFavouriteGenres: List<Pair<String, List<VideoItem>>> = emptyList(),
     val continueListening: List<VideoItem> = emptyList(),
@@ -335,11 +343,90 @@ object RecommendationEngine {
                 else SongDeduplicationEngine.deduplicateAndFill(candidatePool.shuffled(), candidatePool, 10, placedCanonicalKeys)
             )
 
+            // 13. SONG MIXES — 5 horizontally scrollable shelves with distinct songs (no cross-shelf duplicates)
+            val shelfUsedKeys = mutableSetOf<String>()
+            fun buildMixRow(sources: List<VideoItem>, minTarget: Int = 8, maxItems: Int = 12): List<VideoItem> {
+                val picked = mutableListOf<VideoItem>()
+                val combinedPool = (sources + candidatePool + VideoRepository.getMusicTracks()).distinctBy { it.id }
+                for (item in combinedPool) {
+                    if (picked.size >= maxItems) break
+                    if (profile.isTrackHidden(item.id) || item.id.startsWith("channel_")) continue
+                    val key = "${com.videoguard.app.data.MusicMetadataEngine.normalizeMatchKey(item.title)}:::${com.videoguard.app.data.MusicMetadataEngine.normalizeMatchKey(item.artist.ifBlank { item.channelName })}"
+                    if (key.length > 3 && shelfUsedKeys.add(key)) {
+                        picked.add(item)
+                    }
+                }
+                if (picked.size < minTarget) {
+                    for (fb in VideoRepository.getMusicTracks()) {
+                        if (picked.size >= minTarget) break
+                        if (picked.none { it.id == fb.id }) picked.add(fb)
+                    }
+                }
+                return picked
+            }
+
+            val listeningSources = buildList {
+                becauseYouListenedPair?.second?.let { addAll(it) }
+                addAll(mostPlayed)
+                addAll(continueListening)
+                addAll(dynamicDiscoveryTracks.drop(4))
+            }
+            val popularSources = buildList {
+                addAll(YouTubeSyncEngine.musicFeed.value.trendingCharts)
+                addAll(trendingInGenre)
+                addAll(VideoRepository.getMusicTracks().shuffled())
+            }
+            val discoverSources = buildList {
+                addAll(discoverWeeklyTracks)
+                addAll(hiddenGems)
+                addAll(recentlyDiscovered)
+            }
+            val dailyMixSources = buildList {
+                dailyMixes.forEach { addAll(it.tracks) }
+                addAll(likedPlaylist)
+                addAll(spotifyTaste)
+                addAll(genreSections.flatMap { it.second })
+            }
+
+            val songMixShelves = listOf(
+                SongMixShelf(
+                    id = "mix_recommended",
+                    title = "Recommended for You",
+                    subtitle = "Tailored to your taste",
+                    tracks = buildMixRow(cleanRecommended + cleanMadeForYou)
+                ),
+                SongMixShelf(
+                    id = "mix_listening",
+                    title = "Based on Your Listening",
+                    subtitle = becauseYouListenedPair?.first?.let { "Inspired by $it" } ?: "Inspired by your recent plays",
+                    tracks = buildMixRow(listeningSources)
+                ),
+                SongMixShelf(
+                    id = "mix_popular",
+                    title = "Popular Right Now",
+                    subtitle = "Top charts & trending tracks",
+                    tracks = buildMixRow(popularSources)
+                ),
+                SongMixShelf(
+                    id = "mix_discover",
+                    title = "Discover New Music",
+                    subtitle = "Fresh releases & similar artists",
+                    tracks = buildMixRow(discoverSources)
+                ),
+                SongMixShelf(
+                    id = "mix_daily",
+                    title = "Your Daily Mix",
+                    subtitle = "Mixed for non-stop listening",
+                    tracks = buildMixRow(dailyMixSources)
+                )
+            )
+
             val finalFeed = SmartHomeFeed(
                 madeForYou = cleanMadeForYou,
                 recommendedForYou = cleanRecommended,
                 discoverWeekly = discoverWeeklyTracks,
                 dailyMixes = dailyMixes,
+                songMixShelves = songMixShelves,
                 becauseYouListenedTo = becauseYouListenedPair,
                 yourFavouriteGenres = genreSections,
                 continueListening = continueListening,
@@ -429,9 +516,22 @@ object RecommendationEngine {
                 score += 0.15f
             }
 
-            // Slight official music preference in Music mode
-            if (isMusicOnly && (item.isMusicTrack || (albumLower.isNotBlank() && albumLower != "single"))) {
-                score += 0.08f
+            // Strong official studio audio priority in Music Mode (unless query specifically requests a video)
+            if (isMusicOnly) {
+                val asksVideo = qLower.contains("video") || qLower.contains(" mv") || qLower.contains("visual")
+                val isAtvAudio = item.musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+                    (item.views.equals("Song", ignoreCase = true) && item.musicVideoType != "MUSIC_VIDEO_TYPE_OMV" && item.musicVideoType != "MUSIC_VIDEO_TYPE_UGC")
+                val isOmvVideo = item.musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+                    item.musicVideoType == "MUSIC_VIDEO_TYPE_UGC" ||
+                    item.views.equals("Video", ignoreCase = true) ||
+                    item.category.equals("Music Video", ignoreCase = true)
+                if (!asksVideo) {
+                    if (isAtvAudio) score += 0.95f
+                    if (isOmvVideo) score -= 0.70f
+                }
+                if (item.isMusicTrack || (albumLower.isNotBlank() && albumLower != "single")) {
+                    score += 0.14f
+                }
             }
 
             item to score

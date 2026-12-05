@@ -343,12 +343,32 @@ final class AlbumDataRepository {
 
         if !outList.isEmpty {
             var seen = Set<String>()
-            return outList.filter { seen.insert($0.id).inserted }
+            return outList.filter { seen.insert(MusicMetadataEngine.shared.normalizeMatchKey($0.title)).inserted }
         } else {
             return getAllAlbums().filter {
                 $0.title.localizedCaseInsensitiveContains(trimmed) ||
                 $0.artist.localizedCaseInsensitiveContains(trimmed)
             }
+        }
+    }
+
+    func fetchArtistDiscography(artistName: String) async -> [AlbumItem] {
+        let structured = await MusicMetadataEngine.shared.fetchArtistDiscography(artistName: artistName)
+        let ytAlbums = await searchAlbums(query: artistName).filter { cand in
+            cand.artist.localizedCaseInsensitiveContains(artistName) ||
+            artistName.localizedCaseInsensitiveContains(cand.artist.components(separatedBy: ",").first ?? "")
+        }
+        var seen = Set<String>()
+        let merged = (ytAlbums + structured).filter { alb in
+            let k = MusicMetadataEngine.shared.normalizeMatchKey(alb.title)
+            return !k.isEmpty && seen.insert(k).inserted
+        }
+        let order: [String: Int] = ["Album": 0, "EP": 1, "Mixtape": 2, "Soundtrack": 3, "Compilation": 4]
+        return merged.sorted {
+            let p0 = order[$0.releaseType] ?? 5
+            let p1 = order[$1.releaseType] ?? 5
+            if p0 != p1 { return p0 < p1 }
+            return $0.year > $1.year
         }
     }
 
@@ -362,6 +382,21 @@ final class AlbumDataRepository {
 
     func getOrFetchAlbumTracks(album: AlbumItem) async -> [VideoItem] {
         if !album.tracks.isEmpty && !album.id.hasPrefix("user_album_") { return album.tracks }
+
+        if album.id.hasPrefix("itunes_") {
+            let ytCands = await searchAlbums(query: "\(album.title) \(album.artist)")
+            let titleKey = MusicMetadataEngine.shared.normalizeMatchKey(album.title)
+            var matchingYt: [VideoItem] = []
+            if let mpreb = ytCands.first(where: { $0.id.hasPrefix("MPREb_") && MusicMetadataEngine.shared.normalizeMatchKey($0.title) == titleKey }),
+               let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: mpreb.id) {
+                matchingYt = rel.tracks
+            }
+            if let full = await MusicMetadataEngine.shared.fetchReleaseByCollectionId(album.id, existingTracks: matchingYt),
+               !full.tracks.isEmpty {
+                return full.tracks
+            }
+            if !matchingYt.isEmpty { return matchingYt }
+        }
 
         if album.id.hasPrefix("MPREb_") || album.id.hasPrefix("OLAK5uy_") {
             if let release = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: album.id),
@@ -576,6 +611,34 @@ final class AlbumDataRepository {
         }
         if let userStub = localAlbums.first(where: { $0.id.hasPrefix("user_album_") && $0.tracks.contains(where: { $0.id == track.id }) }) {
             offlineStubFallback = userStub
+        }
+
+        if let sMeta = await MusicMetadataEngine.shared.resolveStructuredMetadata(for: track),
+           sMeta.trackCount > 1 || sMeta.releaseType.caseInsensitiveCompare("Single") != .orderedSame {
+            var existingYt: [VideoItem] = []
+            if track.id.count == 11 {
+                var tCopy = track
+                tCopy.title = sMeta.trackTitle
+                tCopy.originalTitle = sMeta.trackTitle
+                existingYt.append(tCopy)
+            }
+            let ytCands = await searchAlbums(query: "\(sMeta.albumTitle) \(sMeta.primaryArtist)")
+            let mpreb = ytCands.first(where: {
+                $0.id.hasPrefix("MPREb_") &&
+                MusicMetadataEngine.shared.normalizeMatchKey($0.title) == MusicMetadataEngine.shared.normalizeMatchKey(sMeta.albumTitle)
+            })
+            var ytRelTracks: [VideoItem] = []
+            if let bid = mpreb?.id, let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: bid) {
+                ytRelTracks = rel.tracks
+            }
+            if var full = await MusicMetadataEngine.shared.fetchReleaseByCollectionId(sMeta.collectionId, existingTracks: ytRelTracks + existingYt),
+               isMultiTrackAlbum(full) {
+                if full.coverUrl.isEmpty, let alt = mpreb?.coverUrl {
+                    full.coverUrl = alt
+                }
+                full.releaseType = sMeta.releaseType
+                return full
+            }
         }
 
         if track.id.count == 11, let innerTubeAlbum = await YouTubeSyncEngine.shared.resolveTrackAlbumFromInnerTube(videoId: track.id) {

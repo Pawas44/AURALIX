@@ -122,7 +122,7 @@ fun SearchScreen(
             }
     }
 
-    val searchCategories = listOf("All", "Songs", "Albums", "Mixtapes", "Artists")
+    val searchCategories = listOf("All", "Songs", "Albums", "Mixtapes", "Videos", "Artists")
     var selectedCategory by remember { mutableStateOf("All") }
 
     val presetChips = remember(isMusic) {
@@ -177,7 +177,11 @@ fun SearchScreen(
                     }
                 }
                 val primaryJob = coroutineScope.async {
-                    YouTubeSearchEngine.searchVideos(targetQuery, isMusicOnly = isMusic, page = 0)
+                    if (isMusic && category == "Videos") {
+                        YouTubeSearchEngine.searchYouTubeMusicSongs(trimmed, filterParams = "EgWKAQIQAWoKEAMQBBAJEAoQBQ==")
+                    } else {
+                        YouTubeSearchEngine.searchVideos(targetQuery, isMusicOnly = isMusic, page = 0)
+                    }
                 }
                 val expansionQuery = if (category == "All" || category == "Songs") {
                     com.videoguard.app.recommendation.RecommendationEngine.getPersonalizedSearchExpansionQuery(trimmed, isMusic)
@@ -190,11 +194,15 @@ fun SearchScreen(
                 val rawPrimary = primaryJob.await()
                 val rawTaste = tasteJob?.await().orEmpty()
                 val combined = (rawPrimary + rawTaste).distinctBy { it.id }
-                val tuned = com.videoguard.app.recommendation.RecommendationEngine.tuneSearchResultsForUser(
-                    query = trimmed,
-                    rawResults = combined,
-                    isMusicOnly = isMusic
-                )
+                val tuned = if (category == "Videos") {
+                    combined
+                } else {
+                    com.videoguard.app.recommendation.RecommendationEngine.tuneSearchResultsForUser(
+                        query = trimmed,
+                        rawResults = combined,
+                        isMusicOnly = isMusic
+                    )
+                }
                 searchResults = tuned
                 seenSearchIds = tuned.map { it.id }.toSet()
             } catch (e: Exception) {
@@ -449,11 +457,28 @@ fun SearchScreen(
                         .padding(top = 8.dp)
                 ) {
                     if (isMusic) {
+                        val isVideoResult: (VideoItem) -> Boolean = { trk ->
+                            trk.musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+                                trk.musicVideoType == "MUSIC_VIDEO_TYPE_UGC" ||
+                                trk.views.equals("Video", ignoreCase = true) ||
+                                trk.category.equals("Music Video", ignoreCase = true)
+                        }
+                        val audioTracks = searchResults.filter { !isVideoResult(it) }
+                        val musicVideoTracks = searchResults.filter { isVideoResult(it) }
+                        val displayedPrimary = when (selectedCategory) {
+                            "Videos" -> musicVideoTracks
+                            "Songs" -> audioTracks
+                            else -> audioTracks.ifEmpty { searchResults }
+                        }
+
                         // YouTube Music search results
                         // 1. Top Result Card (if on All or Songs)
-                        if (searchResults.isNotEmpty() && (selectedCategory == "All" || selectedCategory == "Songs")) {
-                            val topTrack = searchResults.first()
-                            val topArtist = topTrack.artist.ifBlank { topTrack.channelName }
+                        if (displayedPrimary.isNotEmpty() && (selectedCategory == "All" || selectedCategory == "Songs")) {
+                            val topTrack = displayedPrimary.first()
+                            val primaryArtist = topTrack.artist.ifBlank { topTrack.channelName }
+                            val topArtist = if (topTrack.featuredArtists.isNotBlank()) {
+                                "$primaryArtist (feat. ${topTrack.featuredArtists})"
+                            } else primaryArtist
                             item(key = "music_top_result_header") {
                                 Text(
                                     text = "TOP RESULT",
@@ -473,19 +498,19 @@ fun SearchScreen(
                                         .background(Color.White.copy(alpha = 0.08f))
                                         .combinedClickable(
                                             onClick = {
-                                                if (topTrack.category == "Album" || topTrack.id.startsWith("OLAK5uy_") || topTrack.id.startsWith("album_") || topTrack.id.startsWith("MPREb_") || topTrack.views.equals("Album", ignoreCase = true)) {
+                                                if (topTrack.category == "Album" || topTrack.id.startsWith("OLAK5uy_") || topTrack.id.startsWith("album_") || topTrack.id.startsWith("MPREb_") || topTrack.id.startsWith("itunes_") || topTrack.views.equals("Album", ignoreCase = true)) {
                                                     val resolvedCover = com.videoguard.app.data.AlbumArtworkResolver.resolveArtwork(
                                                         albumId = topTrack.id,
                                                         title = topTrack.title,
-                                                        artist = topArtist,
+                                                        artist = primaryArtist,
                                                         primaryUrl = topTrack.thumbnailUrl
                                                     )
                                                     val album = com.videoguard.app.data.AlbumItem(
                                                         id = topTrack.id,
                                                         title = topTrack.title,
-                                                        artist = topArtist,
+                                                        artist = primaryArtist,
                                                         coverUrl = resolvedCover.ifBlank { topTrack.thumbnailUrl },
-                                                        releaseType = "Album"
+                                                        releaseType = topTrack.releaseType.ifBlank { "Album" }
                                                     )
                                                     onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
                                                 } else {
@@ -502,14 +527,34 @@ fun SearchScreen(
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    AsyncImage(
-                                        model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(topTrack.thumbnailUrl, topTrack.id),
-                                        contentDescription = topTrack.title,
-                                        contentScale = ContentScale.Crop,
+                                    com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                        track = topTrack,
+                                        heartSize = 28.dp,
+                                        onSingleTap = {
+                                            if (topTrack.category == "Album" || topTrack.id.startsWith("OLAK5uy_") || topTrack.id.startsWith("album_") || topTrack.id.startsWith("MPREb_") || topTrack.id.startsWith("itunes_") || topTrack.views.equals("Album", ignoreCase = true)) {
+                                                val album = com.videoguard.app.data.AlbumItem(
+                                                    id = topTrack.id,
+                                                    title = topTrack.title,
+                                                    artist = primaryArtist,
+                                                    coverUrl = topTrack.thumbnailUrl,
+                                                    releaseType = topTrack.releaseType.ifBlank { "Album" }
+                                                )
+                                                onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
+                                            } else {
+                                                onVideoSelected(topTrack, listOf(topTrack))
+                                            }
+                                        },
                                         modifier = Modifier
                                             .size(64.dp)
                                             .clip(RoundedCornerShape(8.dp))
-                                    )
+                                    ) {
+                                        AsyncImage(
+                                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(topTrack.thumbnailUrl, topTrack.id),
+                                            contentDescription = topTrack.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                     Spacer(modifier = Modifier.width(14.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -521,8 +566,9 @@ fun SearchScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(modifier = Modifier.height(3.dp))
+                                        val albumPart = if (topTrack.album.isNotBlank() && !topTrack.album.equals("Single", ignoreCase = true)) " • ${topTrack.album}" else ""
                                         Text(
-                                            text = "Song • $topArtist • ${topTrack.duration}",
+                                            text = "Song • $topArtist$albumPart • ${topTrack.duration}",
                                             color = Color(0xFFAAAAAA),
                                             fontSize = 12.sp,
                                             maxLines = 1,
@@ -545,7 +591,7 @@ fun SearchScreen(
                                     }
                                 }
                             }
-                            if (searchResults.size > 1) {
+                            if (displayedPrimary.size > 1) {
                                 item(key = "music_songs_header") {
                                     Text(
                                         text = "SONGS",
@@ -559,28 +605,31 @@ fun SearchScreen(
                             }
                         }
 
-                        val remainingTracks = if (searchResults.size > 1 && (selectedCategory == "All" || selectedCategory == "Songs")) searchResults.drop(1) else searchResults
+                        val remainingTracks = if (displayedPrimary.size > 1 && (selectedCategory == "All" || selectedCategory == "Songs")) displayedPrimary.drop(1) else displayedPrimary
 
                         items(remainingTracks, key = { "music_${it.id}" }) { track ->
-                            val artistName = track.artist.ifBlank { track.channelName }
+                            val baseArtist = track.artist.ifBlank { track.channelName }
+                            val artistDisplay = if (track.featuredArtists.isNotBlank()) "$baseArtist (feat. ${track.featuredArtists})" else baseArtist
+                            val albumTag = if (track.album.isNotBlank() && !track.album.equals("Single", true) && track.category != "Album") " • ${track.album}" else ""
+                            val typeTag = if (selectedCategory == "Videos") "Video" else if (track.category == "Album") track.releaseType.ifBlank { "Album" } else "Song"
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .combinedClickable(
                                         onClick = {
-                                            if (track.category == "Album" || track.id.startsWith("OLAK5uy_") || track.id.startsWith("album_") || track.id.startsWith("MPREb_") || track.views.equals("Album", ignoreCase = true)) {
+                                            if (track.category == "Album" || track.id.startsWith("OLAK5uy_") || track.id.startsWith("album_") || track.id.startsWith("MPREb_") || track.id.startsWith("itunes_") || track.views.equals("Album", ignoreCase = true)) {
                                                 val resolvedCover = com.videoguard.app.data.AlbumArtworkResolver.resolveArtwork(
                                                     albumId = track.id,
                                                     title = track.title,
-                                                    artist = artistName,
+                                                    artist = baseArtist,
                                                     primaryUrl = track.thumbnailUrl
                                                 )
                                                 val album = com.videoguard.app.data.AlbumItem(
                                                     id = track.id,
                                                     title = track.title,
-                                                    artist = artistName,
+                                                    artist = baseArtist,
                                                     coverUrl = resolvedCover.ifBlank { track.thumbnailUrl },
-                                                    releaseType = "Album"
+                                                    releaseType = track.releaseType.ifBlank { "Album" }
                                                 )
                                                 onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
                                             } else {
@@ -597,14 +646,34 @@ fun SearchScreen(
                                     .padding(horizontal = 14.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AsyncImage(
-                                    model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
-                                    contentDescription = track.title,
-                                    contentScale = ContentScale.Crop,
+                                com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                    track = track,
+                                    heartSize = 24.dp,
+                                    onSingleTap = {
+                                        if (track.category == "Album" || track.id.startsWith("OLAK5uy_") || track.id.startsWith("album_") || track.id.startsWith("MPREb_") || track.id.startsWith("itunes_") || track.views.equals("Album", ignoreCase = true)) {
+                                            val album = com.videoguard.app.data.AlbumItem(
+                                                id = track.id,
+                                                title = track.title,
+                                                artist = baseArtist,
+                                                coverUrl = track.thumbnailUrl,
+                                                releaseType = track.releaseType.ifBlank { "Album" }
+                                            )
+                                            onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
+                                        } else {
+                                            onVideoSelected(track, listOf(track))
+                                        }
+                                    },
                                     modifier = Modifier
                                         .size(52.dp)
                                         .clip(RoundedCornerShape(6.dp))
-                                )
+                                ) {
+                                    AsyncImage(
+                                        model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                                        contentDescription = track.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -617,7 +686,7 @@ fun SearchScreen(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Song • $artistName • ${track.duration}",
+                                        text = "$typeTag • $artistDisplay$albumTag • ${track.duration}",
                                         color = Color(0xFFAAAAAA),
                                         fontSize = 12.sp,
                                         maxLines = 1,
@@ -640,6 +709,81 @@ fun SearchScreen(
                                         tint = Color(0xFFAAAAAA),
                                         modifier = Modifier.size(20.dp)
                                     )
+                                }
+                            }
+                        }
+
+                        if (selectedCategory == "All" && musicVideoTracks.isNotEmpty() && displayedPrimary !== musicVideoTracks) {
+                            item(key = "music_videos_section_header") {
+                                Text(
+                                    text = "MUSIC VIDEOS",
+                                    color = Color(0xFFAAAAAA),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                )
+                            }
+                            items(musicVideoTracks, key = { "mv_${it.id}" }) { vid ->
+                                val mvArtist = vid.artist.ifBlank { vid.channelName }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            onClick = { onVideoSelected(vid, musicVideoTracks) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                longPressedTrack = vid to musicVideoTracks
+                                            }
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                        track = vid,
+                                        heartSize = 24.dp,
+                                        onSingleTap = { onVideoSelected(vid, musicVideoTracks) },
+                                        modifier = Modifier
+                                            .size(width = 76.dp, height = 48.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                    ) {
+                                        AsyncImage(
+                                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(vid.thumbnailUrl, vid.id),
+                                            contentDescription = vid.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = vid.title,
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Video • $mvArtist • ${vid.duration}",
+                                            color = Color(0xFFAAAAAA),
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { longPressedTrack = vid to musicVideoTracks },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "Options",
+                                            tint = Color(0xFFAAAAAA),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

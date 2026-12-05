@@ -68,6 +68,10 @@ fun ChannelScreen(
     var isLoadingShorts by remember { mutableStateOf(false) }
     var isLoadingMoreShorts by remember { mutableStateOf(false) }
 
+    // Artist Discography (Albums / EPs / Singles / Mixtapes)
+    var channelAlbums by remember { mutableStateOf<List<com.videoguard.app.data.AlbumItem>>(emptyList()) }
+    var isLoadingAlbums by remember { mutableStateOf(false) }
+
     val listState = rememberLazyListState()
 
     // Load initial real videos and playlists for the channel
@@ -128,6 +132,10 @@ fun ChannelScreen(
             channelPlaylists = pls
             playlistsContinuationToken = pToken
             isLoadingPlaylists = false
+        } else if (selectedTab == "Albums" && channelAlbums.isEmpty() && !isLoadingAlbums) {
+            isLoadingAlbums = true
+            channelAlbums = com.videoguard.app.data.AlbumDataRepository.fetchArtistDiscography(channelName)
+            isLoadingAlbums = false
         }
     }
 
@@ -452,7 +460,7 @@ fun ChannelScreen(
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("Videos", "Shorts", "Playlists", "About").forEach { tab ->
+                    listOf("Videos", "Albums", "Shorts", "Playlists", "About").forEach { tab ->
                         val isSelected = selectedTab == tab
                         Box(
                             modifier = Modifier
@@ -475,6 +483,85 @@ fun ChannelScreen(
 
             // Tab Content
             when (selectedTab) {
+                "Albums" -> {
+                    item {
+                        Text(
+                            text = "Discography",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+                    if (isLoadingAlbums && channelAlbums.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                            }
+                        }
+                    } else if (channelAlbums.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No albums or EPs found for $channelName.",
+                                    color = Color(0xFFAAAAAA),
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    } else {
+                        items(channelAlbums, key = { "alb_${it.id}" }) { album ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onPlaylistClick(com.videoguard.app.data.AlbumDataRepository.toUserPlaylist(album))
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(album.coverUrl),
+                                    contentDescription = album.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(64.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF222222))
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = album.title,
+                                        color = Color.White,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = "${album.releaseType} • ${album.year}" + if (album.trackCount > 0) " • ${album.trackCount} tracks" else "",
+                                        color = Color(0xFFAAAAAA),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 "Playlists" -> {
                     item {
                         Text(
@@ -926,8 +1013,11 @@ private fun ChannelVideoItem(
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.Top
     ) {
-        // Thumbnail with duration
-        Box(
+        // Thumbnail with duration + double-tap to like
+        com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+            track = video,
+            heartSize = 28.dp,
+            onSingleTap = onClick,
             modifier = Modifier
                 .width(140.dp)
                 .aspectRatio(16f / 9f)
@@ -935,7 +1025,7 @@ private fun ChannelVideoItem(
                 .background(Color(0xFF222222))
         ) {
             AsyncImage(
-                model = video.thumbnailUrl,
+                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

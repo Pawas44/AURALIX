@@ -48,7 +48,7 @@ fun PlaylistDetailScreen(
     modifier: Modifier = Modifier
 ) {
     val isDownloads = playlistId == "downloads"
-    val isAlbumPlaylist = playlistId.startsWith("album_") || playlistId.startsWith("user_album_") || playlistId.startsWith("OLAK5uy_") || playlistId.startsWith("MPREb_")
+    val isAlbumPlaylist = playlistId.startsWith("album_") || playlistId.startsWith("user_album_") || playlistId.startsWith("OLAK5uy_") || playlistId.startsWith("MPREb_") || playlistId.startsWith("itunes_")
     val isRemoteYouTubePlaylist = playlistId.startsWith("PL") || playlistId.startsWith("RD") || playlistId.startsWith("VL") || playlistId.startsWith("OLAK5uy_") || playlistId.startsWith("MPREb_")
     val offlineTracks by UserDataRepository.offlineTracks.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -806,16 +806,22 @@ private fun PlaylistItemRow(
             modifier = Modifier.width(24.dp)
         )
 
-        // Thumbnail
-        Box(
+        // Thumbnail (square HD cover for music / album tracks, double-tap to like)
+        com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+            track = video,
+            heartSize = 24.dp,
+            onSingleTap = onClick,
+            onLongPress = onLongClick,
             modifier = Modifier
-                .width(110.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(6.dp))
+                .then(
+                    if (video.isMusicTrack) Modifier.size(54.dp)
+                    else Modifier.width(110.dp).aspectRatio(16f / 9f)
+                )
+                .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF222222))
         ) {
             AsyncImage(
-                model = video.thumbnailUrl,
+                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -843,17 +849,23 @@ private fun PlaylistItemRow(
             Text(
                 text = video.title,
                 color = Color.White,
-                fontSize = 13.sp,
+                fontSize = 13.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 lineHeight = 17.sp
             )
             Spacer(modifier = Modifier.height(2.dp))
+            val primaryArt = video.artist.ifBlank { video.channelName }
+            val subtitleArtist = if (video.featuredArtists.isNotBlank()) {
+                "$primaryArt • feat. ${video.featuredArtists}"
+            } else primaryArt
             Text(
-                text = video.channelName,
+                text = subtitleArtist,
                 color = Color(0xFFAAAAAA),
-                fontSize = 11.sp
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 

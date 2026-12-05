@@ -359,7 +359,11 @@ object AlbumDataRepository {
         }
 
         if (outList.isNotEmpty()) {
-            outList.distinctBy { it.id }
+            val seenKeys = HashSet<String>()
+            outList.filter { alb ->
+                val k = MusicMetadataEngine.normalizeMatchKey(alb.title)
+                k.isNotBlank() && seenKeys.add(k)
+            }
         } else {
             getAllAlbums().filter {
                 it.title.contains(query, ignoreCase = true) ||
@@ -368,9 +372,52 @@ object AlbumDataRepository {
         }
     }
 
+    suspend fun fetchArtistDiscography(artistName: String): List<AlbumItem> = withContext(Dispatchers.IO) {
+        val structured = MusicMetadataEngine.fetchArtistDiscography(artistName)
+        val ytAlbums = try {
+            searchAlbums(artistName).filter { cand ->
+                cand.artist.contains(artistName, ignoreCase = true) ||
+                    artistName.contains(cand.artist.split(",").firstOrNull().orEmpty(), ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val merged = (ytAlbums + structured)
+        val seenKeys = HashSet<String>()
+        merged.filter { alb ->
+            val k = MusicMetadataEngine.normalizeMatchKey(alb.title)
+            k.isNotBlank() && seenKeys.add(k)
+        }.sortedWith(
+            compareBy<AlbumItem> {
+                when {
+                    it.releaseType.equals("Album", true) -> 0
+                    it.releaseType.equals("EP", true) -> 1
+                    it.releaseType.equals("Mixtape", true) -> 2
+                    it.releaseType.equals("Soundtrack", true) -> 3
+                    it.releaseType.equals("Compilation", true) -> 4
+                    else -> 5
+                }
+            }.thenByDescending { it.year }
+        )
+    }
+
     suspend fun getOrFetchAlbumTracks(album: AlbumItem): List<VideoItem> = withContext(Dispatchers.IO) {
         val tracksToReturn = if (album.tracks.isNotEmpty() && !album.id.startsWith("user_album_")) {
             album.tracks
+        } else if (album.id.startsWith("itunes_")) {
+            val matchingYt = try {
+                val ytCands = searchAlbums("${album.title} ${album.artist}".trim()).ifEmpty { searchAlbums(album.title) }
+                val mpreb = ytCands.firstOrNull {
+                    it.id.startsWith("MPREb_") &&
+                        MusicMetadataEngine.normalizeMatchKey(it.title) == MusicMetadataEngine.normalizeMatchKey(album.title)
+                }
+                if (mpreb != null) YouTubeSyncEngine.fetchAlbumRelease(mpreb.id)?.tracks.orEmpty() else emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            MusicMetadataEngine.fetchReleaseByCollectionId(album.id, matchingYt)?.tracks.orEmpty()
+                .ifEmpty { matchingYt }
+                .ifEmpty { fetchAlbumTracksViaSearch(album) }
         } else if (album.id.startsWith("MPREb_") || album.id.startsWith("OLAK5uy_")) {
             val releaseTracks = YouTubeSyncEngine.fetchAlbumRelease(album.id)?.tracks.orEmpty()
             val plTracks = releaseTracks.ifEmpty { YouTubeSyncEngine.fetchPlaylistVideos(album.id) }
@@ -578,6 +625,49 @@ object AlbumDataRepository {
         val userStubByTrack = localAlbums.find { alb -> alb.id.startsWith("user_album_") && alb.tracks.any { it.id == track.id } }
         if (userStubByTrack != null) {
             offlineStubFallback = userStubByTrack
+        }
+
+        // 1b. Structured metadata check (iTunes Search/Lookup) - prevents singles or noisy YT titles
+        //     from hiding the canonical EP / Album / Soundtrack / Compilation.
+        val structuredMeta = try {
+            MusicMetadataEngine.resolveStructuredMetadata(track)
+        } catch (_: Exception) {
+            null
+        }
+        if (structuredMeta != null && (structuredMeta.trackCount > 1 || !structuredMeta.releaseType.equals("Single", ignoreCase = true))) {
+            val ytExisting = buildList {
+                if (track.id.length == 11) {
+                    add(track.copy(title = structuredMeta.trackTitle, originalTitle = structuredMeta.trackTitle))
+                }
+            }
+            val remoteAlbumMatch = try {
+                searchAlbums("${structuredMeta.albumTitle} ${structuredMeta.primaryArtist}".trim())
+                    .firstOrNull { cand ->
+                        cand.id.startsWith("MPREb_") &&
+                            MusicMetadataEngine.normalizeMatchKey(cand.title) == MusicMetadataEngine.normalizeMatchKey(structuredMeta.albumTitle)
+                    }
+            } catch (_: Exception) {
+                null
+            }
+            val ytReleaseTracks = if (remoteAlbumMatch != null) {
+                try {
+                    YouTubeSyncEngine.fetchAlbumRelease(remoteAlbumMatch.id)?.tracks.orEmpty()
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } else emptyList()
+
+            val fullStructuredAlbum = MusicMetadataEngine.fetchReleaseByCollectionId(
+                collectionId = structuredMeta.collectionId,
+                existingTracks = (ytReleaseTracks + ytExisting).distinctBy { it.id }
+            )
+            if (fullStructuredAlbum != null && isMultiTrackAlbum(fullStructuredAlbum)) {
+                val bestCover = fullStructuredAlbum.coverUrl.ifBlank { remoteAlbumMatch?.coverUrl.orEmpty() }
+                return@withContext fullStructuredAlbum.copy(
+                    coverUrl = bestCover,
+                    releaseType = structuredMeta.releaseType
+                )
+            }
         }
 
         // 2. Query YouTube Music /next endpoint directly for this track's canonical MPREb_ album ID

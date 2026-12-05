@@ -284,6 +284,37 @@ class MediaPlaybackService: ObservableObject {
 
             let isDownloaded = UserDataRepository.shared.isDownloaded(id: track.id)
 
+            // Resolve synthetic itunes_ / spotify_ tracks to a playable 11-char YouTube Music ID
+            if !isDownloaded && track.id.count != 11 {
+                if track.matchedYouTubeId.count == 11 {
+                    var playable = track
+                    playable.id = track.matchedYouTubeId
+                    let updatedQueue = queue.map { $0.id == track.id ? playable : $0 }
+                    self.playTrack(playable, queue: updatedQueue, preserveQueueMode: preserveQueueMode)
+                    return
+                }
+                self.currentTrack = track
+                self.isPlaying = true
+                Task {
+                    let query = [track.originalTitle.isEmpty ? track.title : track.originalTitle,
+                                 track.artist.isEmpty ? track.channelName : track.artist]
+                        .filter { !$0.isEmpty }.joined(separator: " ")
+                    let results = await YouTubeSearchEngine.searchYouTubeMusicSongs(query: query)
+                    if let first = results.first(where: { $0.id.count == 11 }) {
+                        var playable = track
+                        playable.id = first.id
+                        playable.matchedYouTubeId = first.id
+                        playable.matchedYouTubeTitle = first.title
+                        if playable.thumbnailUrl.isEmpty { playable.thumbnailUrl = first.thumbnailUrl }
+                        let updatedQueue = queue.map { $0.id == track.id ? playable : $0 }
+                        await MainActor.run {
+                            self.playTrack(playable, queue: updatedQueue, preserveQueueMode: preserveQueueMode)
+                        }
+                    }
+                }
+                return
+            }
+
             // Trigger playback immediately before bookkeeping so online->online switches start with 0ms tear-down lag
             if isDownloaded {
                 self.stopAllAudioSources()

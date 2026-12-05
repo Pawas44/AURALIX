@@ -24,7 +24,10 @@ struct ChannelView: View {
     @State private var shortsToken: String? = nil
     @State private var isLoadingShorts = false
 
-    private let tabs = ["Videos", "Shorts", "Playlists"]
+    @State private var channelAlbums: [AlbumItem] = []
+    @State private var isLoadingAlbums = false
+
+    private let tabs = ["Videos", "Albums", "Shorts", "Playlists"]
 
     var body: some View {
         let isSubscribed = userData.isSubscribed(channelName)
@@ -119,7 +122,56 @@ struct ChannelView: View {
                     Divider().background(Color.white.opacity(0.1))
 
                     // Tab Content
-                    if selectedTab == "Videos" {
+                    if selectedTab == "Albums" {
+                        if isLoadingAlbums && channelAlbums.isEmpty {
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .padding(40)
+                                Spacer()
+                            }
+                        } else if channelAlbums.isEmpty {
+                            Text("No albums or EPs found for \(channelName).")
+                                .foregroundColor(AppTheme.youTubeTextSecondary)
+                                .padding(32)
+                        } else {
+                            LazyVStack(spacing: 12) {
+                                ForEach(channelAlbums) { alb in
+                                    Button(action: {
+                                        onPlaylistClick(AlbumDataRepository.shared.toUserPlaylist(album: alb))
+                                    }) {
+                                        HStack(spacing: 12) {
+                                            CachedArtworkView(
+                                                url: alb.coverUrl,
+                                                cornerRadius: 8
+                                            )
+                                            .frame(width: 64, height: 64)
+
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(alb.title)
+                                                    .font(.system(size: 14.5, weight: .semibold))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                let trackInfo = alb.trackCount > 0 ? " • \(alb.trackCount) tracks" : ""
+                                                Text("\(alb.releaseType) • \(alb.year)\(trackInfo)")
+                                                    .font(.system(size: 12))
+                                                    .foregroundColor(AppTheme.youTubeTextSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 13))
+                                                .foregroundColor(AppTheme.youTubeTextSecondary)
+                                        }
+                                        .padding(.horizontal, 14)
+                                    }
+                                }
+                            }
+                            .padding(.top, 12)
+                            .padding(.bottom, 80)
+                        }
+                    } else if selectedTab == "Videos" {
                         if isLoadingVideos && channelVideos.isEmpty {
                             HStack {
                                 Spacer()
@@ -271,6 +323,15 @@ struct ChannelView: View {
                         channelShorts = shorts
                         shortsToken = sTok
                         isLoadingShorts = false
+                    }
+                }
+            } else if newTab == "Albums" && channelAlbums.isEmpty && !isLoadingAlbums {
+                isLoadingAlbums = true
+                Task {
+                    let albums = await AlbumDataRepository.shared.fetchArtistDiscography(artistName: channelName)
+                    await MainActor.run {
+                        channelAlbums = albums
+                        isLoadingAlbums = false
                     }
                 }
             }

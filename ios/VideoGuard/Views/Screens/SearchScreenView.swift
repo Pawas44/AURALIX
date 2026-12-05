@@ -22,7 +22,7 @@ struct SearchScreenView: View {
     @State private var seenIds = Set<String>()
     @State private var debounceTask: Task<Void, Never>? = nil
 
-    private let musicCategories = ["All", "Songs", "Albums", "Mixtapes", "Artists"]
+    private let musicCategories = ["All", "Songs", "Albums", "Mixtapes", "Videos", "Artists"]
 
     var body: some View {
         let isMusic = appMode == .youtubeMusic
@@ -173,16 +173,27 @@ struct SearchScreenView: View {
                             .padding(.top, 6)
                         }
 
-                        // Songs list
+                        // Songs / Videos list
                         if selectedCategory != "Albums" && selectedCategory != "Mixtapes" {
+                            let isVideoItem: (VideoItem) -> Bool = { trk in
+                                trk.musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+                                trk.musicVideoType == "MUSIC_VIDEO_TYPE_UGC" ||
+                                trk.views.caseInsensitiveCompare("Video") == .orderedSame ||
+                                trk.category.caseInsensitiveCompare("Music Video") == .orderedSame
+                            }
                             let filteredSongs = searchResults.filter { item in
                                 if selectedCategory == "Artists" {
                                     return item.category == "Channel"
+                                } else if selectedCategory == "Videos" {
+                                    return isVideoItem(item)
                                 } else if selectedCategory == "Songs" {
-                                    return item.category != "Channel"
+                                    return item.category != "Channel" && !isVideoItem(item)
+                                } else if isMusic {
+                                    return !isVideoItem(item) || searchResults.allSatisfy { isVideoItem($0) }
                                 }
                                 return true
                             }
+                            let musicVideosSection = (isMusic && selectedCategory == "All") ? searchResults.filter { isVideoItem($0) } : []
 
                             if filteredSongs.isEmpty && albumResults.isEmpty {
                                 Text("No results found for \"\(searchQuery)\"")
@@ -215,42 +226,42 @@ struct SearchScreenView: View {
                                                     onVideoSelected(topMatch, [topMatch])
                                                 }
                                             }) {
-                                                let artistName = !topMatch.artist.isEmpty ? topMatch.artist : topMatch.channelName
-                                                let resolvedUrl = ArtworkUrlHelper.getHighResArtworkUrl(topMatch.thumbnailUrl, videoId: topMatch.id)
+                                                let primaryArt = !topMatch.artist.isEmpty ? topMatch.artist : topMatch.channelName
+                                                let artistName = topMatch.featuredArtists.isEmpty ? primaryArt : "\(primaryArt) (feat. \(topMatch.featuredArtists))"
                                                 HStack(spacing: 14) {
-                                                    AsyncImage(url: URL(string: resolvedUrl)) { phase in
-                                                        switch phase {
-                                                        case .success(let img):
-                                                            img.resizable().aspectRatio(contentMode: .fill)
-                                                        case .failure:
-                                                            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(topMatch.id)/hqdefault.jpg")) { fbPhase in
-                                                                if let fbImg = fbPhase.image {
-                                                                    fbImg.resizable().aspectRatio(contentMode: .fill)
-                                                                } else {
-                                                                    ZStack {
-                                                                        Rectangle().fill(AppTheme.ytMusicCardBg)
-                                                                        Image(systemName: "music.note")
-                                                                            .font(.system(size: 22))
-                                                                            .foregroundColor(.white.opacity(0.4))
-                                                                    }
-                                                                }
+                                                    DoubleTapLikeArtwork(
+                                                        track: topMatch,
+                                                        onSingleTap: {
+                                                            if topMatch.category == "Album" || topMatch.id.hasPrefix("OLAK5uy_") || topMatch.id.hasPrefix("MPREb_") || topMatch.id.hasPrefix("itunes_") {
+                                                                let album = AlbumItem(
+                                                                    id: topMatch.id,
+                                                                    title: topMatch.title,
+                                                                    artist: primaryArt,
+                                                                    coverUrl: topMatch.thumbnailUrl,
+                                                                    year: "Album",
+                                                                    trackCount: 0
+                                                                )
+                                                                onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
+                                                            } else {
+                                                                onVideoSelected(topMatch, [topMatch])
                                                             }
-                                                        case .empty:
-                                                            Rectangle().fill(AppTheme.ytMusicCardBg)
-                                                        @unknown default:
-                                                            Rectangle().fill(AppTheme.ytMusicCardBg)
                                                         }
+                                                    ) {
+                                                        CachedArtworkView(
+                                                            url: topMatch.thumbnailUrl,
+                                                            videoId: topMatch.id,
+                                                            cornerRadius: 8
+                                                        )
+                                                        .frame(width: 64, height: 64)
                                                     }
-                                                    .frame(width: 64, height: 64)
-                                                    .cornerRadius(8)
-                                                    .clipped()
 
                                                     VStack(alignment: .leading, spacing: 4) {
                                                         Text(topMatch.title)
                                                             .font(.system(size: 15, weight: .bold))
                                                             .foregroundColor(.white)
                                                             .lineLimit(1)
-                                                        Text("\(topMatch.category == "Album" ? "Album" : "Song") • \(artistName) • \(topMatch.duration)")
+                                                        let albSuffix = (!topMatch.album.isEmpty && topMatch.album.caseInsensitiveCompare("Single") != .orderedSame) ? " • \(topMatch.album)" : ""
+                                                        Text("\(topMatch.category == "Album" ? "Album" : "Song") • \(artistName)\(albSuffix) • \(topMatch.duration)")
                                                             .font(.system(size: 12))
                                                             .foregroundColor(AppTheme.ytMusicTextSecondary)
                                                             .lineLimit(1)
@@ -343,32 +354,34 @@ struct SearchScreenView: View {
                                                     onVideoSelected(item, [item])
                                                 }
                                             }) {
-                                                let artistName = !item.artist.isEmpty ? item.artist : item.channelName
-                                                let rowThumbUrl = ArtworkUrlHelper.getHighResArtworkUrl(item.thumbnailUrl, videoId: item.id)
+                                                let baseArt = !item.artist.isEmpty ? item.artist : item.channelName
+                                                let artistName = item.featuredArtists.isEmpty ? baseArt : "\(baseArt) (feat. \(item.featuredArtists))"
                                                 HStack(spacing: 12) {
-                                                    AsyncImage(url: URL(string: rowThumbUrl)) { phase in
-                                                        if let img = phase.image {
-                                                            img.resizable().aspectRatio(contentMode: .fill)
-                                                        } else if phase.error != nil {
-                                                            AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(item.id)/hqdefault.jpg")) { fbPhase in
-                                                                if let fb = fbPhase.image {
-                                                                    fb.resizable().aspectRatio(contentMode: .fill)
-                                                                } else {
-                                                                    ZStack {
-                                                                        Rectangle().fill(AppTheme.ytMusicCardBg)
-                                                                        Image(systemName: "music.note")
-                                                                            .font(.system(size: 18))
-                                                                            .foregroundColor(.white.opacity(0.3))
-                                                                    }
-                                                                }
+                                                    DoubleTapLikeArtwork(
+                                                        track: item,
+                                                        onSingleTap: {
+                                                            if item.category == "Album" || item.id.hasPrefix("OLAK5uy_") || item.id.hasPrefix("MPREb_") || item.id.hasPrefix("itunes_") {
+                                                                let album = AlbumItem(
+                                                                    id: item.id,
+                                                                    title: item.title,
+                                                                    artist: baseArt,
+                                                                    coverUrl: item.thumbnailUrl,
+                                                                    year: "Album",
+                                                                    trackCount: 0
+                                                                )
+                                                                onPlaylistClick?(AlbumDataRepository.shared.toUserPlaylist(album: album))
+                                                            } else {
+                                                                onVideoSelected(item, [item])
                                                             }
-                                                        } else {
-                                                            Rectangle().fill(AppTheme.ytMusicCardBg)
                                                         }
+                                                    ) {
+                                                        CachedArtworkView(
+                                                            url: item.thumbnailUrl,
+                                                            videoId: item.id,
+                                                            cornerRadius: 6
+                                                        )
+                                                        .frame(width: 52, height: 52)
                                                     }
-                                                    .frame(width: 52, height: 52)
-                                                    .cornerRadius(6)
-                                                    .clipped()
 
                                                     VStack(alignment: .leading, spacing: 3) {
                                                         Text(item.title)
@@ -377,7 +390,9 @@ struct SearchScreenView: View {
                                                             .lineLimit(1)
                                                             .multilineTextAlignment(.leading)
 
-                                                        Text("Song • \(artistName) • \(item.duration)")
+                                                        let albSuffix = (!item.album.isEmpty && item.album.caseInsensitiveCompare("Single") != .orderedSame) ? " • \(item.album)" : ""
+                                                        let typePrefix = selectedCategory == "Videos" ? "Video" : "Song"
+                                                        Text("\(typePrefix) • \(artistName)\(albSuffix) • \(item.duration)")
                                                             .font(.system(size: 12))
                                                             .foregroundColor(AppTheme.ytMusicTextSecondary)
                                                             .lineLimit(1)
@@ -403,6 +418,52 @@ struct SearchScreenView: View {
                                             .songContextMenu(
                                                 track: item,
                                                 queue: songsToDisplay,
+                                                onPlay: onVideoSelected,
+                                                onAlbumClick: onPlaylistClick
+                                            )
+                                        }
+                                    }
+
+                                    if !musicVideosSection.isEmpty && filteredSongs != musicVideosSection {
+                                        HStack {
+                                            Text("MUSIC VIDEOS")
+                                                .font(.system(size: 11, weight: .bold))
+                                                .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                .tracking(0.8)
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.top, 10)
+
+                                        ForEach(musicVideosSection, id: \.id) { vid in
+                                            let mvArtist = !vid.artist.isEmpty ? vid.artist : vid.channelName
+                                            Button(action: { onVideoSelected(vid, musicVideosSection) }) {
+                                                HStack(spacing: 12) {
+                                                    DoubleTapLikeArtwork(
+                                                        track: vid,
+                                                        onSingleTap: { onVideoSelected(vid, musicVideosSection) }
+                                                    ) {
+                                                        CachedArtworkView(url: vid.thumbnailUrl, videoId: vid.id, cornerRadius: 6)
+                                                            .frame(width: 76, height: 48)
+                                                    }
+                                                    VStack(alignment: .leading, spacing: 3) {
+                                                        Text(vid.title)
+                                                            .font(.system(size: 14, weight: .medium))
+                                                            .foregroundColor(.white)
+                                                            .lineLimit(1)
+                                                        Text("Video • \(mvArtist) • \(vid.duration)")
+                                                            .font(.system(size: 12))
+                                                            .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                            .lineLimit(1)
+                                                    }
+                                                    Spacer()
+                                                }
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 6)
+                                            }
+                                            .songContextMenu(
+                                                track: vid,
+                                                queue: musicVideosSection,
                                                 onPlay: onVideoSelected,
                                                 onAlbumClick: onPlaylistClick
                                             )

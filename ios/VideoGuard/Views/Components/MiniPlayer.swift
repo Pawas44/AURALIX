@@ -16,18 +16,16 @@ struct MiniPlayer: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    AsyncImage(url: URL(string: track.thumbnailUrl)) { image in
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } placeholder: {
-                        Rectangle().fill(Color.gray.opacity(0.3))
-                    }
+                    CachedArtworkView(
+                        url: track.thumbnailUrl,
+                        videoId: track.id,
+                        cornerRadius: 10
+                    )
                     .frame(width: isMusic ? 44 : 52, height: isMusic ? 44 : 34)
-                    .cornerRadius(10)
                     .overlay(
                         RoundedRectangle(cornerRadius: 10)
                             .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
                     )
-                    .clipped()
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(track.title)

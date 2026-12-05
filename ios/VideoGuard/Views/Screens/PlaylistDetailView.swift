@@ -256,48 +256,55 @@ struct PlaylistDetailView: View {
             } else {
                 LazyVStack(spacing: 12) {
                     ForEach(Array(currentVideos.enumerated()), id: \.element.id) { idx, vid in
-                        Button(action: { onVideoSelected(vid, currentVideos) }) {
-                            HStack(spacing: 12) {
-                                Text("\(idx + 1)")
-                                    .font(.system(size: 13))
-                                    .foregroundColor(AppTheme.youTubeTextSecondary)
-                                    .frame(width: 24)
+                        HStack(spacing: 12) {
+                            Text("\(idx + 1)")
+                                .font(.system(size: 13))
+                                .foregroundColor(AppTheme.youTubeTextSecondary)
+                                .frame(width: 24)
 
-                                AsyncImage(url: URL(string: vid.thumbnailUrl)) { img in
-                                    img.resizable().aspectRatio(contentMode: .fill)
-                                } placeholder: {
-                                    Rectangle().fill(AppTheme.youTubeCardBg)
-                                }
+                            DoubleTapLikeArtwork(
+                                track: vid,
+                                onSingleTap: { onVideoSelected(vid, currentVideos) }
+                            ) {
+                                CachedArtworkView(
+                                    url: vid.thumbnailUrl,
+                                    videoId: vid.id,
+                                    cornerRadius: 8
+                                )
                                 .frame(width: 50, height: 50)
-                                .cornerRadius(8)
-                                .clipped()
+                            }
 
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(vid.title)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundColor(.white)
-                                        .lineLimit(1)
-                                        .multilineTextAlignment(.leading)
+                            Button(action: { onVideoSelected(vid, currentVideos) }) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(vid.title)
+                                            .font(.system(size: 14, weight: .medium))
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                            .multilineTextAlignment(.leading)
 
-                                    Text("\(!vid.artist.isEmpty ? vid.artist : vid.channelName) • \(vid.duration)")
-                                        .font(.system(size: 12))
-                                        .foregroundColor(AppTheme.youTubeTextSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-
-                                Button(action: {
-                                    userData.removeVideoFromPlaylist(playlistId: playlist.id, videoId: vid.id)
-                                    currentVideos.removeAll { $0.id == vid.id }
-                                }) {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(Color.gray)
-                                        .padding(8)
+                                        let baseArtist = !vid.artist.isEmpty ? vid.artist : vid.channelName
+                                        let featSuffix = vid.featuredArtists.isEmpty ? "" : " • feat. \(vid.featuredArtists)"
+                                        Text("\(baseArtist)\(featSuffix) • \(vid.duration)")
+                                            .font(.system(size: 12))
+                                            .foregroundColor(AppTheme.youTubeTextSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
                                 }
                             }
-                            .padding(.horizontal, 14)
+
+                            Button(action: {
+                                userData.removeVideoFromPlaylist(playlistId: playlist.id, videoId: vid.id)
+                                currentVideos.removeAll { $0.id == vid.id }
+                            }) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(Color.gray)
+                                    .padding(8)
+                            }
                         }
+                        .padding(.horizontal, 14)
                         .songContextMenu(
                             track: vid,
                             queue: currentVideos,
@@ -403,8 +410,8 @@ struct PlaylistDetailView: View {
         }
 
     private func refreshVideos() async {
-        // 1. If it's an album (starts with MPREb_, OLAK5uy_, user_album_, or album_), use AlbumDataRepository
-        if playlistId.hasPrefix("MPREb_") || playlistId.hasPrefix("OLAK5uy_") || playlistId.hasPrefix("album_") || playlistId.hasPrefix("user_album_") {
+        // 1. If it's an album (starts with MPREb_, OLAK5uy_, itunes_, user_album_, or album_), use AlbumDataRepository
+        if playlistId.hasPrefix("MPREb_") || playlistId.hasPrefix("OLAK5uy_") || playlistId.hasPrefix("itunes_") || playlistId.hasPrefix("album_") || playlistId.hasPrefix("user_album_") {
             let albumTracks = await AlbumDataRepository.shared.getOrFetchAlbumTracks(albumId: playlistId, albumTitle: playlist.title)
             await MainActor.run {
                 if !albumTracks.isEmpty && (albumTracks.count >= currentVideos.count || currentVideos.count <= 1) {

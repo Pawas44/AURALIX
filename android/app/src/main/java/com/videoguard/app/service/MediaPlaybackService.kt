@@ -354,9 +354,10 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     private fun loadArtwork(url: String) {
         serviceScope.launch(Dispatchers.IO) {
             try {
-                val loader = ImageLoader(this@MediaPlaybackService)
+                val loader = coil.Coil.imageLoader(this@MediaPlaybackService)
+                val highResUrl = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(url)
                 val request = ImageRequest.Builder(this@MediaPlaybackService)
-                    .data(url)
+                    .data(highResUrl)
                     .allowHardware(false)
                     .build()
                 val result = loader.execute(request)
