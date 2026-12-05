@@ -1031,7 +1031,6 @@ fun MusicPlayerScreen(
                                 onSingleTap = { showInPlayerLyrics = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 34.dp)
                                     .aspectRatio(1f)
                                     .graphicsLayer {
                                         val scale = androidx.compose.ui.util.lerp(0.88f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
@@ -1238,57 +1237,116 @@ fun MusicPlayerScreen(
             }
         }
 
-        // Seekbar / Slider (Live synchronized)
+        // YouTube Music-Style Interactive Seekbar / Scrubber (46dp hitbox, animated expansion, floating tooltip)
+        val scrubberHaptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+        val displayTimeSeconds = if (isUserScrubbing) scrubPosition else currentSeconds
+        val scrubberFraction = (displayTimeSeconds / maxSeconds).coerceIn(0f, 1f)
+        val animatedTrackHeight by animateDpAsState(
+            targetValue = if (isUserScrubbing) 8.dp else 3.5.dp,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 500f),
+            label = "seekbar_track_height"
+        )
+        val animatedThumbDiameter by animateDpAsState(
+            targetValue = if (isUserScrubbing) 20.dp else 12.dp,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = 500f),
+            label = "seekbar_thumb_size"
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 2.dp)
         ) {
-            Slider(
-                value = (if (isUserScrubbing) scrubPosition else currentSeconds).coerceIn(0f, maxSeconds),
-                onValueChange = { newVal ->
-                    isUserScrubbing = true
-                    scrubPosition = newVal
-                },
-                onValueChangeFinished = {
-                    isUserScrubbing = false
-                    optimisticScrubTarget = scrubPosition
-                    optimisticScrubTimeMs = System.currentTimeMillis()
-                    com.videoguard.app.service.PlaybackController.seekTo(scrubPosition)
-                },
-                valueRange = 0f..maxSeconds,
-                track = { sliderState ->
-                    SliderDefaults.Track(
-                        sliderState = sliderState,
-                        modifier = Modifier.height(2.5.dp),
-                        thumbTrackGapSize = 0.dp,
-                        drawStopIndicator = null,
-                        colors = SliderDefaults.colors(
-                            activeTrackColor = YTMusicRedAccent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                        )
-                    )
-                },
-                thumb = {
-                    SliderDefaults.Thumb(
-                        interactionSource = remember { MutableInteractionSource() },
-                        thumbSize = DpSize(10.dp, 10.dp),
-                        colors = SliderDefaults.colors(
-                            thumbColor = YTMusicRedAccent
-                        )
-                    )
-                },
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(20.dp)
-            )
+                    .height(46.dp)
+                    .pointerInput(maxSeconds) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            scrubberHaptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                            isUserScrubbing = true
+                            scrubPosition = ((down.position.x / w).coerceIn(0f, 1f)) * maxSeconds
+                            var committed = scrubPosition
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull()
+                                if (active == null || !active.pressed) {
+                                    break
+                                }
+                                committed = ((active.position.x / w).coerceIn(0f, 1f)) * maxSeconds
+                                scrubPosition = committed
+                                active.consume()
+                            }
+                            isUserScrubbing = false
+                            optimisticScrubTarget = committed
+                            optimisticScrubTimeMs = System.currentTimeMillis()
+                            com.videoguard.app.service.PlaybackController.seekTo(committed)
+                        }
+                    },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val trackWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+                val thumbSizePx = with(androidx.compose.ui.platform.LocalDensity.current) { animatedThumbDiameter.toPx() }
+                val thumbCenterX = (scrubberFraction * trackWidthPx).coerceIn(thumbSizePx / 2f, (trackWidthPx - thumbSizePx / 2f).coerceAtLeast(thumbSizePx / 2f))
+
+                // Floating timestamp tooltip while scrubbing
+                if (isUserScrubbing) {
+                    val tooltipWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
+                    val tooltipX = (thumbCenterX - tooltipWidthPx / 2f).coerceIn(0f, (trackWidthPx - tooltipWidthPx).coerceAtLeast(0f))
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(tooltipX.roundToInt(), with(density) { (-22).dp.roundToPx() }) }
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xF01C1D24))
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = formatMusicTime(scrubPosition),
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Background Track
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(animatedTrackHeight)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color.White.copy(alpha = 0.25f))
+                )
+
+                // Active Progress Track
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(scrubberFraction.coerceAtLeast(0.001f))
+                        .height(animatedTrackHeight)
+                        .clip(RoundedCornerShape(50))
+                        .background(YTMusicRedAccent)
+                )
+
+                // Circular Thumb
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((thumbCenterX - thumbSizePx / 2f).roundToInt(), 0) }
+                        .size(animatedThumbDiameter)
+                        .shadow(elevation = if (isUserScrubbing) 8.dp else 3.dp, shape = CircleShape, spotColor = YTMusicRedAccent)
+                        .clip(CircleShape)
+                        .background(YTMusicRedAccent)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(formatMusicTime(currentSeconds), color = Color(0xFFAAAAAA), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(formatMusicTime(displayTimeSeconds), color = Color(0xFFAAAAAA), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Text(if (duration > 0f) formatMusicTime(duration) else track.duration, color = Color(0xFFAAAAAA), fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }

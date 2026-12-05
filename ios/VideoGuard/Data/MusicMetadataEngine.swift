@@ -133,7 +133,7 @@ final class MusicMetadataEngine {
         if lowerArt.contains("various artists") || lowerCol.contains("greatest hits") || lowerCol.contains("anthology") || lowerCol.contains("best of") || lowerCol.contains("compilation") {
             return "Compilation"
         }
-        if hintedType.caseInsensitiveCompare("EP") == .orderedSame || ((2...6).contains(trackCount) && !hintedType.caseInsensitiveCompare("Album").isOrderedSame) {
+        if hintedType.caseInsensitiveCompare("EP") == .orderedSame || ((2...6).contains(trackCount) && hintedType.caseInsensitiveCompare("Album") != .orderedSame) {
             return "EP"
         }
         if trackCount == 1 { return "Single" }
@@ -515,14 +515,4 @@ final class MusicMetadataEngine {
         }
         return sorted
     }
-}
-
-private extension String {
-    func caseInsensitiveCompare(_ other: String) -> ComparisonResult {
-        (self as NSString).caseInsensitiveCompare(other)
-    }
-}
-
-private extension ComparisonResult {
-    var isOrderedSame: Bool { self == .orderedSame }
 }

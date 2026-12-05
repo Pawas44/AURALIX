@@ -343,9 +343,9 @@ object RecommendationEngine {
                 else SongDeduplicationEngine.deduplicateAndFill(candidatePool.shuffled(), candidatePool, 10, placedCanonicalKeys)
             )
 
-            // 13. SONG MIXES — 5 horizontally scrollable shelves with distinct songs (no cross-shelf duplicates)
+            // 13. SONG MIXES — 5+ horizontally swipeable vertical mixes (exactly 4 distinct songs per mix)
             val shelfUsedKeys = mutableSetOf<String>()
-            fun buildMixRow(sources: List<VideoItem>, minTarget: Int = 8, maxItems: Int = 12): List<VideoItem> {
+            fun buildMixRow(sources: List<VideoItem>, minTarget: Int = 4, maxItems: Int = 4): List<VideoItem> {
                 val picked = mutableListOf<VideoItem>()
                 val combinedPool = (sources + candidatePool + VideoRepository.getMusicTracks()).distinctBy { it.id }
                 for (item in combinedPool) {

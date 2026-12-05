@@ -56,8 +56,8 @@ struct MusicPlayerView: View {
             let safeTop = geo.safeAreaInsets.top
             let safeBottom = geo.safeAreaInsets.bottom
             let availableHeight = geo.size.height - safeTop - safeBottom
-            // Dynamic artwork sizing so it fits comfortably on any iPhone (SE, 11, 14, 15 Pro Max)
-            let artSize = min(geo.size.width * 0.74, max(180, (availableHeight - 330) * 0.88))
+            // Dynamic artwork sizing so cover art remains full, bold, and balanced
+            let artSize = min(geo.size.width * 0.80, max(205, (availableHeight - 310) * 0.90))
 
             ZStack(alignment: .bottom) {
                 // Main Full-screen Player Body
@@ -162,8 +162,8 @@ struct MusicPlayerView: View {
                             )
                         } else {
                             DoubleTapLikeArtwork(
-                                track = track,
-                                onSingleTap = {
+                                track: track,
+                                onSingleTap: {
                                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
                                         showInPlayerLyrics = true
                                     }
@@ -650,18 +650,36 @@ struct MusicPlayerView: View {
     private var scrubberSection: some View {
         let maxDur = max(playbackService.durationSeconds, 1.0)
         let displayTime = isUserScrubbing ? scrubPosition : playbackService.currentTimeSeconds
+        let barHeight: CGFloat = isUserScrubbing ? 7.5 : 3.5
+        let thumbDiameter: CGFloat = isUserScrubbing ? 19 : 12
 
         return VStack(spacing: 4) {
             GeometryReader { trackGeo in
-                let totalWidth = trackGeo.size.width
+                let totalWidth = max(trackGeo.size.width, 1)
                 let progressFraction = max(0.0, min(displayTime / maxDur, 1.0))
                 let playedWidth = totalWidth * progressFraction
+                let thumbCenterX = min(max(playedWidth, thumbDiameter / 2), totalWidth - thumbDiameter / 2)
 
                 ZStack(alignment: .leading) {
+                    if isUserScrubbing {
+                        Text(formatTime(scrubPosition))
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(hex: 0x1C1D24).opacity(0.94))
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+                            )
+                            .offset(x: min(max(thumbCenterX - 22, 0), max(totalWidth - 44, 0)), y: -26)
+                    }
+
                     // Base Track
                     Capsule()
-                        .fill(Color.white.opacity(0.18))
-                        .frame(height: isUserScrubbing ? 5 : 3.5)
+                        .fill(Color.white.opacity(0.22))
+                        .frame(height: barHeight)
 
                     // Played Progress Track (YouTube Red)
                     Capsule()
@@ -672,33 +690,39 @@ struct MusicPlayerView: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: max(0, playedWidth), height: isUserScrubbing ? 5 : 3.5)
+                        .frame(width: max(0, playedWidth), height: barHeight)
 
                     // Red Glowing Liquid Thumb
                     Circle()
                         .fill(Color(hex: 0xFF1744))
-                        .frame(width: isUserScrubbing ? 16 : 11, height: isUserScrubbing ? 16 : 11)
-                        .overlay(Circle().fill(Color.white).frame(width: 3.5, height: 3.5))
-                        .shadow(color: Color(hex: 0xFF1744, alpha: 0.65), radius: isUserScrubbing ? 8 : 4)
-                        .offset(x: max(0, min(playedWidth - (isUserScrubbing ? 8 : 5.5), totalWidth - (isUserScrubbing ? 16 : 11))))
+                        .frame(width: thumbDiameter, height: thumbDiameter)
+                        .overlay(Circle().fill(Color.white).frame(width: isUserScrubbing ? 5 : 3.5, height: isUserScrubbing ? 5 : 3.5))
+                        .shadow(color: Color(hex: 0xFF1744, alpha: 0.65), radius: isUserScrubbing ? 9 : 4)
+                        .offset(x: thumbCenterX - thumbDiameter / 2)
                 }
-                .frame(height: 22)
+                .animation(.spring(response: 0.16, dampingFraction: 0.78), value: isUserScrubbing)
+                .frame(height: 46)
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { gesture in
-                            isUserScrubbing = true
+                            if !isUserScrubbing {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                isUserScrubbing = true
+                            }
                             let boundedX = min(max(gesture.location.x, 0), totalWidth)
-                            let percent = totalWidth > 0 ? (boundedX / totalWidth) : 0
-                            scrubPosition = percent * maxDur
+                            scrubPosition = (boundedX / totalWidth) * maxDur
                         }
-                        .onEnded { _ in
-                            playbackService.seekTo(seconds: scrubPosition)
+                        .onEnded { gesture in
+                            let boundedX = min(max(gesture.location.x, 0), totalWidth)
+                            let target = (boundedX / totalWidth) * maxDur
+                            scrubPosition = target
+                            playbackService.seekTo(seconds: target)
                             isUserScrubbing = false
                         }
                 )
             }
-            .frame(height: 22)
+            .frame(height: 46)
 
             HStack {
                 Text(formatTime(displayTime))

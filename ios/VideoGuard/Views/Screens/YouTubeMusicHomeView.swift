@@ -44,65 +44,110 @@ struct YouTubeMusicHomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     Color.clear.frame(height: 1).id("MUSIC_TOP")
 
-                    // Section 0: SONG MIXES — 5 independently scrollable horizontal rows, 4 square covers visible at once
+                    // Section 0: SONG MIXES — Horizontally swipeable vertical 4-song mixes (YouTube Music layout + right peek)
                     if !smartFeed.songMixShelves.isEmpty {
-                        let screenWidth = UIScreen.main.bounds.width
-                        let mixCoverSize = min(max((screenWidth - 28 - 30) / 4, 72), 130)
+                        let mixes = Array(smartFeed.songMixShelves.prefix(5).filter { !$0.tracks.isEmpty })
+                        let columnWidth = max(UIScreen.main.bounds.width - 56, 260)
 
-                        VStack(alignment: .leading, spacing: 14) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("MUSIC DISCOVERY")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .tracking(0.8)
-                                    .foregroundColor(Color(hex: 0x909090))
-                                Text("SONG MIXES")
-                                    .font(.system(size: 22, weight: .bold))
-                                    .foregroundColor(.white)
-                            }
-                            .padding(.horizontal, 14)
-
-                            ForEach(Array(smartFeed.songMixShelves.prefix(5))) { shelf in
-                                VStack(alignment: .leading, spacing: 8) {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(shelf.title)
-                                                .font(.system(size: 17, weight: .bold))
+                        if !mixes.isEmpty {
+                            VStack(alignment: .leading, spacing: 12) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(mixes[0].title.uppercased())
+                                            .font(.system(size: 11, weight: .bold))
+                                            .tracking(0.8)
+                                            .foregroundColor(Color(hex: 0x909090))
+                                        Text("Song Mixes")
+                                            .font(.system(size: 22, weight: .bold))
+                                            .foregroundColor(.white)
+                                    }
+                                    Spacer()
+                                    if let firstTrack = mixes[0].tracks.first {
+                                        Button(action: { onTrackSelected(firstTrack, mixes[0].tracks) }) {
+                                            Text("Play all")
+                                                .font(.system(size: 12, weight: .semibold))
                                                 .foregroundColor(.white)
-                                                .lineLimit(1)
-                                            if !shelf.subtitle.isEmpty {
-                                                Text(shelf.subtitle)
-                                                    .font(.system(size: 11.5))
-                                                    .foregroundColor(Color(hex: 0x909090))
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        Spacer()
-                                        if let firstTrack = shelf.tracks.first {
-                                            Button(action: { onTrackSelected(firstTrack, shelf.tracks) }) {
-                                                Text("Play all")
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .foregroundColor(AppTheme.ytMusicRedAccent)
-                                            }
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 6)
+                                                .background(Color.white.opacity(0.10))
+                                                .clipShape(Capsule())
+                                                .overlay(
+                                                    Capsule()
+                                                        .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                                                )
                                         }
                                     }
-                                    .padding(.horizontal, 14)
+                                }
+                                .padding(.horizontal, 14)
 
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: 10) {
-                                            ForEach(shelf.tracks) { song in
-                                                let baseArt = song.artist.isEmpty ? song.channelName : song.artist
-                                                let artistDisp = song.featuredArtists.isEmpty ? baseArt : "\(baseArt) (feat. \(song.featuredArtists))"
-                                                VStack(alignment: .leading, spacing: 5) {
-                                                    DoubleTapLikeArtwork(
-                                                        track: song,
-                                                        onSingleTap: { onTrackSelected(song, shelf.tracks) }
-                                                    ) {
-                                                        CachedArtworkView(
-                                                            url: song.thumbnailUrl,
-                                                            videoId: song.id,
-                                                            cornerRadius: 8
-                                                        )
-                                                        .frame(width: mixCoverSize, height: mixCoverSize)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(alignment: .top, spacing: 14) {
+                                        ForEach(mixes) { shelf in
+                                            VStack(spacing: 10) {
+                                                ForEach(Array(shelf.tracks.prefix(4))) { song in
+                                                    let baseArt = song.artist.isEmpty ? song.channelName : song.artist
+                                                    let artistDisp = song.featuredArtists.isEmpty ? baseArt : "\(baseArt) (feat. \(song.featuredArtists))"
+                                                    let metaSuffix: String = {
+                                                        if !song.views.isEmpty && song.views.caseInsensitiveCompare("Song") != .orderedSame && song.views.caseInsensitiveCompare("Top Result") != .orderedSame {
+                                                            return " • \(song.views)"
+                                                        } else if !song.album.isEmpty && song.album.caseInsensitiveCompare("Single") != .orderedSame {
+                                                            return " • \(song.album)"
+                                                        }
+                                                        return ""
+                                                    }()
+
+                                                    HStack(spacing: 12) {
+                                                        DoubleTapLikeArtwork(
+                                                            track: song,
+                                                            onSingleTap: { onTrackSelected(song, shelf.tracks) }
+                                                        ) {
+                                                            CachedArtworkView(
+                                                                url: song.thumbnailUrl,
+                                                                videoId: song.id,
+                                                                cornerRadius: 6
+                                                            )
+                                                            .frame(width: 52, height: 52)
+                                                        }
+
+                                                        Button(action: { onTrackSelected(song, shelf.tracks) }) {
+                                                            HStack {
+                                                                VStack(alignment: .leading, spacing: 2) {
+                                                                    Text(song.title)
+                                                                        .font(.system(size: 14, weight: .medium))
+                                                                        .foregroundColor(.white)
+                                                                        .lineLimit(1)
+                                                                    Text("\(artistDisp)\(metaSuffix)")
+                                                                        .font(.system(size: 12))
+                                                                        .foregroundColor(Color(hex: 0x9E9E9E))
+                                                                        .lineLimit(1)
+                                                                }
+                                                                Spacer(minLength: 0)
+                                                            }
+                                                        }
+
+                                                        Menu {
+                                                            Button(action: { MediaPlaybackService.shared.playNext(song) }) {
+                                                                Label("Play Next", systemImage: "text.insert")
+                                                            }
+                                                            Button(action: { MediaPlaybackService.shared.addToQueue(song) }) {
+                                                                Label("Add to Queue", systemImage: "text.badge.plus")
+                                                            }
+                                                            Button(action: { MediaPlaybackService.shared.playSimilarMusic(song) }) {
+                                                                Label("Play Similar Music", systemImage: "dot.radiowaves.left.and.right")
+                                                            }
+                                                            Button(action: { userData.toggleLike(song) }) {
+                                                                Label(userData.isLiked(song.id) ? "Unlike" : "Like", systemImage: userData.isLiked(song.id) ? "heart.slash" : "heart.fill")
+                                                            }
+                                                            Button(action: { userData.startDownload(video: song) }) {
+                                                                Label(userData.isDownloaded(id: song.id) ? "Downloaded" : "Download", systemImage: "arrow.down.circle")
+                                                            }
+                                                        } label: {
+                                                            Image(systemName: "ellipsis")
+                                                                .font(.system(size: 15))
+                                                                .foregroundColor(Color(hex: 0xAAAAAA))
+                                                                .rotationEffect(.degrees(90))
+                                                                .frame(width: 32, height: 32)
+                                                        }
                                                     }
                                                     .songContextMenu(
                                                         track: song,
@@ -110,23 +155,12 @@ struct YouTubeMusicHomeView: View {
                                                         onPlay: onTrackSelected,
                                                         onAlbumClick: onPlaylistClick
                                                     )
-
-                                                    Text(song.title)
-                                                        .font(.system(size: 12, weight: .medium))
-                                                        .foregroundColor(.white)
-                                                        .lineLimit(1)
-                                                        .frame(width: mixCoverSize, alignment: .leading)
-
-                                                    Text(artistDisp)
-                                                        .font(.system(size: 10.5))
-                                                        .foregroundColor(Color(hex: 0x909090))
-                                                        .lineLimit(1)
-                                                        .frame(width: mixCoverSize, alignment: .leading)
                                                 }
                                             }
+                                            .frame(width: columnWidth)
                                         }
-                                        .padding(.horizontal, 14)
                                     }
+                                    .padding(.horizontal, 14)
                                 }
                             }
                         }
@@ -204,40 +238,40 @@ struct YouTubeMusicHomeView: View {
 
                         LazyVStack(spacing: 10) {
                             ForEach(madeForYouList.prefix(8)) { track in
-                                Button(action: { onTrackSelected(track, [track]) }) {
-                                    HStack(spacing: 12) {
-                                        DoubleTapLikeArtwork(
-                                            track: track,
-                                            onSingleTap: { onTrackSelected(track, madeForYouList) }
-                                        ) {
-                                            CachedArtworkView(
-                                                url: track.thumbnailUrl,
-                                                videoId: track.id,
-                                                cornerRadius: 6
-                                            )
-                                            .frame(width: 52, height: 52)
-                                        }
-
-                                        VStack(alignment: .leading, spacing: 3) {
-                                            Text(track.title)
-                                                .font(.system(size: 14, weight: .medium))
-                                                .foregroundColor(.white)
-                                                .lineLimit(1)
-                                            Text("\(track.artist.isEmpty ? track.channelName : track.artist) • \(track.duration)")
-                                                .font(.system(size: 12))
-                                                .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                                .lineLimit(1)
-                                        }
-
-                                        Spacer()
-
-                                        Image(systemName: "play.circle")
-                                            .font(.system(size: 20))
-                                            .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                HStack(spacing: 12) {
+                                    DoubleTapLikeArtwork(
+                                        track: track,
+                                        onSingleTap: { onTrackSelected(track, madeForYouList) }
+                                    ) {
+                                        CachedArtworkView(
+                                            url: track.thumbnailUrl,
+                                            videoId: track.id,
+                                            cornerRadius: 6
+                                        )
+                                        .frame(width: 52, height: 52)
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 4)
+
+                                    Button(action: { onTrackSelected(track, madeForYouList) }) {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 3) {
+                                                Text(track.title)
+                                                    .font(.system(size: 14, weight: .medium))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                Text("\(track.artist.isEmpty ? track.channelName : track.artist) • \(track.duration)")
+                                                    .font(.system(size: 12))
+                                                    .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "play.circle")
+                                                .font(.system(size: 20))
+                                                .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                        }
+                                    }
                                 }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 4)
                                 .songContextMenu(
                                     track: track,
                                     queue: madeForYouList,
@@ -393,31 +427,33 @@ struct YouTubeMusicHomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(because.tracks) { track in
-                                        Button(action: { onTrackSelected(track, [track]) }) {
-                                            VStack(alignment: .leading, spacing: 6) {
-                                                DoubleTapLikeArtwork(
-                                                    track: track,
-                                                    onSingleTap: { onTrackSelected(track, because.tracks) }
-                                                ) {
-                                                    CachedArtworkView(
-                                                        url: track.thumbnailUrl,
-                                                        videoId: track.id,
-                                                        cornerRadius: 10
-                                                    )
-                                                    .frame(width: 130, height: 130)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            DoubleTapLikeArtwork(
+                                                track: track,
+                                                onSingleTap: { onTrackSelected(track, because.tracks) }
+                                            ) {
+                                                CachedArtworkView(
+                                                    url: track.thumbnailUrl,
+                                                    videoId: track.id,
+                                                    cornerRadius: 10
+                                                )
+                                                .frame(width: 130, height: 130)
+                                            }
+
+                                            Button(action: { onTrackSelected(track, because.tracks) }) {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(track.title)
+                                                        .font(.system(size: 13, weight: .medium))
+                                                        .foregroundColor(.white)
+                                                        .lineLimit(1)
+                                                        .frame(width: 130, alignment: .leading)
+
+                                                    Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                                        .font(.system(size: 11))
+                                                        .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                        .lineLimit(1)
+                                                        .frame(width: 130, alignment: .leading)
                                                 }
-
-                                                Text(track.title)
-                                                    .font(.system(size: 13, weight: .medium))
-                                                    .foregroundColor(.white)
-                                                    .lineLimit(1)
-                                                    .frame(width: 130, alignment: .leading)
-
-                                                Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                                    .font(.system(size: 11))
-                                                    .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                                    .lineLimit(1)
-                                                    .frame(width: 130, alignment: .leading)
                                             }
                                         }
                                         .songContextMenu(
@@ -443,31 +479,33 @@ struct YouTubeMusicHomeView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(listenAgain) { track in
-                                    Button(action: { onTrackSelected(track, [track]) }) {
-                                        VStack(alignment: .leading, spacing: 6) {
-                                            DoubleTapLikeArtwork(
-                                                track: track,
-                                                onSingleTap: { onTrackSelected(track, listenAgain) }
-                                            ) {
-                                                CachedArtworkView(
-                                                    url: track.thumbnailUrl,
-                                                    videoId: track.id,
-                                                    cornerRadius: 10
-                                                )
-                                                .frame(width: 130, height: 130)
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        DoubleTapLikeArtwork(
+                                            track: track,
+                                            onSingleTap: { onTrackSelected(track, listenAgain) }
+                                        ) {
+                                            CachedArtworkView(
+                                                url: track.thumbnailUrl,
+                                                videoId: track.id,
+                                                cornerRadius: 10
+                                            )
+                                            .frame(width: 130, height: 130)
+                                        }
+
+                                        Button(action: { onTrackSelected(track, listenAgain) }) {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(track.title)
+                                                    .font(.system(size: 13, weight: .medium))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                    .frame(width: 130, alignment: .leading)
+
+                                                Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                                    .font(.system(size: 11))
+                                                    .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                    .lineLimit(1)
+                                                    .frame(width: 130, alignment: .leading)
                                             }
-
-                                            Text(track.title)
-                                                .font(.system(size: 13, weight: .medium))
-                                                .foregroundColor(.white)
-                                                .lineLimit(1)
-                                                .frame(width: 130, alignment: .leading)
-
-                                            Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                                .font(.system(size: 11))
-                                                .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                                .lineLimit(1)
-                                                .frame(width: 130, alignment: .leading)
                                         }
                                     }
                                     .songContextMenu(
@@ -499,31 +537,33 @@ struct YouTubeMusicHomeView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(smartFeed.hiddenGems) { track in
-                                        Button(action: { onTrackSelected(track, [track]) }) {
-                                            VStack(alignment: .leading, spacing: 6) {
-                                                DoubleTapLikeArtwork(
-                                                    track: track,
-                                                    onSingleTap: { onTrackSelected(track, because.tracks) }
-                                                ) {
-                                                    CachedArtworkView(
-                                                        url: track.thumbnailUrl,
-                                                        videoId: track.id,
-                                                        cornerRadius: 10
-                                                    )
-                                                    .frame(width: 130, height: 130)
+                                        VStack(alignment: .leading, spacing: 6) {
+                                            DoubleTapLikeArtwork(
+                                                track: track,
+                                                onSingleTap: { onTrackSelected(track, smartFeed.hiddenGems) }
+                                            ) {
+                                                CachedArtworkView(
+                                                    url: track.thumbnailUrl,
+                                                    videoId: track.id,
+                                                    cornerRadius: 10
+                                                )
+                                                .frame(width: 130, height: 130)
+                                            }
+
+                                            Button(action: { onTrackSelected(track, smartFeed.hiddenGems) }) {
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(track.title)
+                                                        .font(.system(size: 13, weight: .medium))
+                                                        .foregroundColor(.white)
+                                                        .lineLimit(1)
+                                                        .frame(width: 130, alignment: .leading)
+
+                                                    Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                                        .font(.system(size: 11))
+                                                        .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                        .lineLimit(1)
+                                                        .frame(width: 130, alignment: .leading)
                                                 }
-
-                                                Text(track.title)
-                                                    .font(.system(size: 13, weight: .medium))
-                                                    .foregroundColor(.white)
-                                                    .lineLimit(1)
-                                                    .frame(width: 130, alignment: .leading)
-
-                                                Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                                    .font(.system(size: 11))
-                                                    .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                                    .lineLimit(1)
-                                                    .frame(width: 130, alignment: .leading)
                                             }
                                         }
                                         .songContextMenu(
@@ -548,41 +588,42 @@ struct YouTubeMusicHomeView: View {
 
                         LazyVStack(spacing: 10) {
                             ForEach(Array(syncEngine.musicFeed.trendingCharts.prefix(8).enumerated()), id: \.element.id) { idx, track in
-                                Button(action: { onTrackSelected(track, [track]) }) {
-                                    HStack(spacing: 12) {
-                                        Text("\(idx + 1)")
-                                            .font(.system(size: 15, weight: .bold))
-                                            .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                            .frame(width: 24)
+                                HStack(spacing: 12) {
+                                    Text("\(idx + 1)")
+                                        .font(.system(size: 15, weight: .bold))
+                                        .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                        .frame(width: 24)
 
-                                        DoubleTapLikeArtwork(
-                                            track: track,
-                                            onSingleTap: { onTrackSelected(track, syncEngine.musicFeed.trendingCharts) }
-                                        ) {
-                                            CachedArtworkView(
-                                                url: track.thumbnailUrl,
-                                                videoId: track.id,
-                                                cornerRadius: 6
-                                            )
-                                            .frame(width: 48, height: 48)
-                                        }
-
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(track.title)
-                                                .font(.system(size: 14, weight: .medium))
-                                                .foregroundColor(.white)
-                                                .lineLimit(1)
-                                            Text(track.artist.isEmpty ? track.channelName : track.artist)
-                                                .font(.system(size: 12))
-                                                .foregroundColor(AppTheme.ytMusicTextSecondary)
-                                                .lineLimit(1)
-                                        }
-
-                                        Spacer()
+                                    DoubleTapLikeArtwork(
+                                        track: track,
+                                        onSingleTap: { onTrackSelected(track, syncEngine.musicFeed.trendingCharts) }
+                                    ) {
+                                        CachedArtworkView(
+                                            url: track.thumbnailUrl,
+                                            videoId: track.id,
+                                            cornerRadius: 6
+                                        )
+                                        .frame(width: 48, height: 48)
                                     }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 4)
+
+                                    Button(action: { onTrackSelected(track, syncEngine.musicFeed.trendingCharts) }) {
+                                        HStack {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(track.title)
+                                                    .font(.system(size: 14, weight: .medium))
+                                                    .foregroundColor(.white)
+                                                    .lineLimit(1)
+                                                Text(track.artist.isEmpty ? track.channelName : track.artist)
+                                                    .font(.system(size: 12))
+                                                    .foregroundColor(AppTheme.ytMusicTextSecondary)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer()
+                                        }
+                                    }
                                 }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 4)
                                 .songContextMenu(
                                     track: track,
                                     queue: syncEngine.musicFeed.trendingCharts,

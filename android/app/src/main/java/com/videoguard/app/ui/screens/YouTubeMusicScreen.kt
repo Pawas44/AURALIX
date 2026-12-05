@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.videoguard.app.ui.screens
 
 import android.widget.Toast
@@ -112,113 +114,155 @@ fun YouTubeMusicScreen(
             .fillMaxSize()
             .background(Color.Transparent)
     ) {
-        // Section 0: SONG MIXES — 5 horizontally scrollable shelves, 4 visible square covers across screen width
+        // Section 0: SONG MIXES — Horizontally swipeable 4-song vertical mixes (YouTube Music carousel + peek)
         if (smartFeed.songMixShelves.isNotEmpty()) {
-            item(key = "song_mixes_header") {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(
-                        text = "MUSIC DISCOVERY",
-                        color = Color(0xFF909090),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                    Text(
-                        text = "SONG MIXES",
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+            item(key = "song_mixes_carousel") {
+                val mixes = smartFeed.songMixShelves.take(5).filter { it.tracks.isNotEmpty() }
+                if (mixes.isNotEmpty()) {
+                    val mixPagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { mixes.size })
+                    val activeMix = mixes.getOrNull(mixPagerState.currentPage) ?: mixes.first()
 
-            items(smartFeed.songMixShelves.take(5), key = { it.id }) { shelf ->
-                Column(modifier = Modifier.padding(bottom = 18.dp)) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(top = 8.dp, bottom = 14.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = shelf.title,
-                                color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (shelf.subtitle.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = shelf.subtitle,
+                                    text = activeMix.title.uppercase(),
                                     color = Color(0xFF909090),
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Text(
+                                    text = "Song Mixes",
+                                    color = Color.White,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        }
-                        if (shelf.tracks.isNotEmpty()) {
-                            TextButton(
-                                onClick = { onTrackSelected(shelf.tracks.first(), shelf.tracks) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text("Play all", color = YTMusicRedAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
 
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val coverSize = ((maxWidth - 28.dp - 30.dp) / 4f).coerceIn(72.dp, 130.dp)
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(shelf.tracks, key = { "${shelf.id}_${it.id}" }) { song ->
-                                val baseArt = song.artist.ifBlank { song.channelName }
-                                val displayArtist = if (song.featuredArtists.isNotBlank()) "$baseArt (feat. ${song.featuredArtists})" else baseArt
-                                Column(modifier = Modifier.width(coverSize)) {
-                                    com.videoguard.app.ui.components.DoubleTapLikeArtwork(
-                                        track = song,
-                                        heartSize = 28.dp,
-                                        onSingleTap = { onTrackSelected(song, shelf.tracks) },
-                                        onLongPress = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            longPressedTrack = song to shelf.tracks
-                                        },
-                                        modifier = Modifier
-                                            .size(coverSize)
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF1F202B))
-                                    ) {
-                                        AsyncImage(
-                                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
-                                            contentDescription = song.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color.White.copy(alpha = 0.10f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
+                                    .clickable {
+                                        onTrackSelected(activeMix.tracks.first(), activeMix.tracks)
                                     }
-                                    Spacer(modifier = Modifier.height(5.dp))
-                                    Text(
-                                        text = song.title,
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = displayArtist,
-                                        color = Color(0xFF909090),
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Play all",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        androidx.compose.foundation.pager.HorizontalPager(
+                            state = mixPagerState,
+                            contentPadding = PaddingValues(start = 14.dp, end = 48.dp),
+                            pageSpacing = 14.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { pageIndex ->
+                            val shelf = mixes[pageIndex]
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                shelf.tracks.take(4).forEach { song ->
+                                    val baseArt = song.artist.ifBlank { song.channelName }
+                                    val displayArtist = if (song.featuredArtists.isNotBlank()) "$baseArt (feat. ${song.featuredArtists})" else baseArt
+                                    val metaSuffix = if (song.views.isNotBlank() && !song.views.equals("Song", ignoreCase = true) && !song.views.equals("Top Result", ignoreCase = true)) {
+                                        " • ${song.views}"
+                                    } else if (song.album.isNotBlank() && !song.album.equals("Single", ignoreCase = true)) {
+                                        " • ${song.album}"
+                                    } else ""
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .combinedClickable(
+                                                onClick = { onTrackSelected(song, shelf.tracks) },
+                                                onLongClick = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    longPressedTrack = song to shelf.tracks
+                                                }
+                                            )
+                                            .padding(vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        com.videoguard.app.ui.components.DoubleTapLikeArtwork(
+                                            track = song,
+                                            heartSize = 24.dp,
+                                            onSingleTap = { onTrackSelected(song, shelf.tracks) },
+                                            onLongPress = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                longPressedTrack = song to shelf.tracks
+                                            },
+                                            modifier = Modifier
+                                                .size(52.dp)
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color(0xFF1F202B))
+                                        ) {
+                                            AsyncImage(
+                                                model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
+                                                contentDescription = song.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(12.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = song.title,
+                                                color = Color.White,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = "$displayArtist$metaSuffix",
+                                                color = Color(0xFF9E9E9E),
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = { selectedTrackForOptions = song },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "Song options",
+                                                tint = Color(0xFFAAAAAA),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -326,7 +326,7 @@ final class RecommendationEngine: ObservableObject {
         )
 
         var shelfUsedKeys = Set<String>()
-        func buildMixRow(_ sources: [VideoItem], minTarget: Int = 8, maxItems: Int = 12) -> [VideoItem] {
+        func buildMixRow(_ sources: [VideoItem], minTarget: Int = 4, maxItems: Int = 4) -> [VideoItem] {
             var picked: [VideoItem] = []
             var seenIds = Set<String>()
             let fallbackTracks = VideoRepository.getMusicTracks()
