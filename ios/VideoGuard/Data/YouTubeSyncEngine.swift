@@ -886,7 +886,7 @@ class YouTubeSyncEngine: ObservableObject {
                             ?? thumbObj
                         if let thumbs = nested["thumbnails"] as? [[String: Any]],
                            let raw = thumbs.last?["url"] as? String {
-                            headerCover = AlbumArtworkResolver.shared.cleanUrl(raw)
+                            headerCover = AlbumArtworkResolver.cleanUrl(raw)
                         }
                     }
                     return true
