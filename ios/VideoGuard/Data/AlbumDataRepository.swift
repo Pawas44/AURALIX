@@ -361,7 +361,7 @@ final class AlbumDataRepository {
     }
 
     func getOrFetchAlbumTracks(album: AlbumItem) async -> [VideoItem] {
-        if !album.tracks.isEmpty { return album.tracks }
+        if !album.tracks.isEmpty && !album.id.hasPrefix("user_album_") { return album.tracks }
 
         if album.id.hasPrefix("MPREb_") || album.id.hasPrefix("OLAK5uy_") {
             if let release = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: album.id),
@@ -392,6 +392,27 @@ final class AlbumDataRepository {
                 }
                 return enriched
             }
+        }
+
+        // Resolve canonical MPREb_ release for curated (album_*) or history stub (user_album_*) albums
+        let remoteQuery = [album.title, album.artist].filter { !$0.isEmpty }.joined(separator: " ")
+        var remoteMatches = await searchAlbums(query: remoteQuery)
+        if remoteMatches.isEmpty {
+            remoteMatches = await searchAlbums(query: album.title)
+        }
+        if let canonical = remoteMatches.first(where: {
+            $0.id.hasPrefix("MPREb_") &&
+            ($0.title.caseInsensitiveCompare(album.title) == .orderedSame ||
+             $0.title.localizedCaseInsensitiveContains(album.title) ||
+             album.title.localizedCaseInsensitiveContains($0.title))
+        }) ?? remoteMatches.first(where: { $0.id.hasPrefix("MPREb_") }),
+           let release = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: canonical.id),
+           release.tracks.count > album.tracks.count {
+            return release.tracks
+        }
+
+        if !album.tracks.isEmpty {
+            return album.tracks
         }
 
         // Secondary fallback search
@@ -443,9 +464,12 @@ final class AlbumDataRepository {
             var out = s
                 .replacingOccurrences(of: #"\([^)]*\)"#, with: " ", options: .regularExpression)
                 .replacingOccurrences(of: #"\[[^\]]*\]"#, with: " ", options: .regularExpression)
-                .replacingOccurrences(of: #"\b(official\s*(music\s*)?(video|audio)|lyric\s*video|full\s*(song|video)|visualizer|audio|hd|4k)\b"#, with: " ", options: [.regularExpression, .caseInsensitive])
+                .replacingOccurrences(of: #"\b(official\s*(music\s*)?(video|audio)|lyric(al)?\s*video|full\s*(song|video|audio)|visualizer|slowed|reverb|status|hd|4k)\b"#, with: " ", options: [.regularExpression, .caseInsensitive])
                 .replacingOccurrences(of: #"\b(feat\.|ft\.).*$"#, with: " ", options: [.regularExpression, .caseInsensitive])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let pipeRange = out.range(of: " | ") {
+                out = String(out[..<pipeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             if let range = out.range(of: " - ") {
                 let left = String(out[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
                 let right = String(out[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -461,6 +485,28 @@ final class AlbumDataRepository {
             let stripped = stripNoiseTitle(rawTitle)
             return stripped.isEmpty ? rawTitle : stripped
         }()
+
+        let lowerPrimary = primaryArtist.lowercased()
+        let isLabelChannel = lowerPrimary.isEmpty ||
+            lowerPrimary == "youtube creator" ||
+            lowerPrimary == "youtube music" ||
+            lowerPrimary == "various artists" ||
+            lowerPrimary.contains("t-series") ||
+            lowerPrimary.contains("sony music") ||
+            lowerPrimary.contains("zee music") ||
+            lowerPrimary.contains("speed records") ||
+            lowerPrimary.contains("yrf") ||
+            lowerPrimary.contains("tips") ||
+            lowerPrimary.contains("saregama") ||
+            lowerPrimary.contains("desi music") ||
+            lowerPrimary.contains("white hill") ||
+            lowerPrimary.contains("jass records") ||
+            lowerPrimary.contains("geet mp3") ||
+            lowerPrimary.hasSuffix("vevo") ||
+            lowerPrimary.contains("records") ||
+            lowerPrimary.contains("entertainment") ||
+            lowerPrimary.contains("official")
+        let effectiveArtistQuery = isLabelChannel ? "" : primaryArtist
 
         let hasNamedAlbum = !rawAlbum.isEmpty &&
             rawAlbum.caseInsensitiveCompare("Single") != .orderedSame &&
@@ -479,7 +525,7 @@ final class AlbumDataRepository {
         }
 
         func artistOverlaps(_ alb: AlbumItem, _ fetchedTracks: [VideoItem]) -> Bool {
-            if primaryArtist.isEmpty { return true }
+            if isLabelChannel { return true }
             let tokenSet = Set(
                 [rawArtist, primaryArtist]
                     .joined(separator: " ")
@@ -518,16 +564,18 @@ final class AlbumDataRepository {
         var fallbackSingle: AlbumItem? = nil
         var offlineStubFallback: AlbumItem? = nil
 
-        if let localByTrack = localAlbums.first(where: { $0.tracks.contains(where: { $0.id == track.id }) }) {
-            let tracks = localByTrack.tracks.isEmpty ? await getOrFetchAlbumTracks(album: localByTrack) : localByTrack.tracks
-            var enriched = localByTrack
+        // 1. Check ONLY curated non-stub local albums first
+        if let localCurated = localAlbums.first(where: { !$0.id.hasPrefix("user_album_") && $0.tracks.contains(where: { $0.id == track.id }) }) {
+            let tracks = await getOrFetchAlbumTracks(album: localCurated)
+            var enriched = localCurated
             enriched.tracks = tracks
-            enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
-            if isMultiTrackAlbum(enriched) || !localByTrack.id.hasPrefix("user_album_") {
+            enriched.trackCount = tracks.count > 0 ? tracks.count : enriched.trackCount
+            if isMultiTrackAlbum(enriched) {
                 return enriched
-            } else {
-                offlineStubFallback = enriched
             }
+        }
+        if let userStub = localAlbums.first(where: { $0.id.hasPrefix("user_album_") && $0.tracks.contains(where: { $0.id == track.id }) }) {
+            offlineStubFallback = userStub
         }
 
         if track.id.count == 11, let innerTubeAlbum = await YouTubeSyncEngine.shared.resolveTrackAlbumFromInnerTube(videoId: track.id) {
@@ -543,21 +591,7 @@ final class AlbumDataRepository {
 
         if hasNamedAlbum {
             let albumKey = normalizeKey(rawAlbum)
-            if let localByName = localAlbums.first(where: {
-                normalizeKey($0.title) == albumKey ||
-                ($0.title.caseInsensitiveCompare(rawAlbum) == .orderedSame &&
-                 (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist)))
-            }), (isMultiTrackAlbum(localByName) || !localByName.id.hasPrefix("user_album_")) {
-                let tracks = localByName.tracks.isEmpty ? await getOrFetchAlbumTracks(album: localByName) : localByName.tracks
-                if tracks.isEmpty || albumContainsSong(localByName, tracks, targetTitleKey) {
-                    var enriched = localByName
-                    enriched.tracks = tracks
-                    enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
-                    return enriched
-                }
-            }
-
-            let namedQuery = [rawAlbum, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+            let namedQuery = [rawAlbum, effectiveArtistQuery].filter { !$0.isEmpty }.joined(separator: " ")
             var remoteNamed = await searchAlbums(query: namedQuery)
             if remoteNamed.isEmpty {
                 remoteNamed = await searchAlbums(query: rawAlbum)
@@ -565,8 +599,8 @@ final class AlbumDataRepository {
             remoteNamed.sort { ($0.releaseType.caseInsensitiveCompare("Single") == .orderedSame ? 1 : 0) < ($1.releaseType.caseInsensitiveCompare("Single") == .orderedSame ? 1 : 0) }
             if let matched = remoteNamed.first(where: {
                 normalizeKey($0.title) == albumKey &&
-                (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist) || rawArtist.localizedCaseInsensitiveContains($0.artist))
-            }) {
+                (isLabelChannel || $0.artist.localizedCaseInsensitiveContains(primaryArtist) || rawArtist.localizedCaseInsensitiveContains($0.artist))
+            }) ?? remoteNamed.first(where: { normalizeKey($0.title) == albumKey }) {
                 let tracks = await getOrFetchAlbumTracks(album: matched)
                 if !tracks.isEmpty && albumContainsSong(matched, tracks, targetTitleKey) {
                     var enriched = matched
@@ -578,11 +612,29 @@ final class AlbumDataRepository {
                     if fallbackSingle == nil { fallbackSingle = enriched }
                 }
             }
+
+            if let localByName = localAlbums.first(where: {
+                !$0.id.hasPrefix("user_album_") &&
+                (normalizeKey($0.title) == albumKey ||
+                 ($0.title.caseInsensitiveCompare(rawAlbum) == .orderedSame &&
+                  (isLabelChannel || $0.artist.localizedCaseInsensitiveContains(primaryArtist))))
+            }) {
+                let tracks = await getOrFetchAlbumTracks(album: localByName)
+                if tracks.isEmpty || albumContainsSong(localByName, tracks, targetTitleKey) {
+                    var enriched = localByName
+                    enriched.tracks = tracks
+                    enriched.trackCount = tracks.count > 0 ? tracks.count : enriched.trackCount
+                    return enriched
+                }
+            }
         }
 
-        let query = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        let query = [cleanTitle, effectiveArtistQuery].filter { !$0.isEmpty }.joined(separator: " ")
         if !query.isEmpty {
-            let songAlbumIds = await YouTubeSyncEngine.shared.searchSongAlbumBrowseIds(query: query)
+            var songAlbumIds = await YouTubeSyncEngine.shared.searchSongAlbumBrowseIds(query: query)
+            if songAlbumIds.isEmpty && cleanTitle != query {
+                songAlbumIds = await YouTubeSyncEngine.shared.searchSongAlbumBrowseIds(query: cleanTitle)
+            }
             for bid in songAlbumIds.prefix(4) {
                 if let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: bid) {
                     guard albumContainsSong(rel, rel.tracks, targetTitleKey) else { continue }

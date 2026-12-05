@@ -1276,23 +1276,33 @@ object YouTubeSyncEngine {
             findHeader(resp)
 
             val rawTracks = mutableListOf<VideoItem>()
-            // Extract primary album shelf first so carousel recommendations ("Other versions") are excluded
-            val twoColShelf = resp.optJSONObject("contents")
+            // Extract tracks from ALL musicShelfRenderer sections (multi-disc / banner-preceded albums)
+            val twoColSections = resp.optJSONObject("contents")
                 ?.optJSONObject("twoColumnBrowseResultsRenderer")
                 ?.optJSONObject("secondaryContents")
                 ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents")?.optJSONObject(0)
-                ?.optJSONObject("musicShelfRenderer")
-            val singleColShelf = resp.optJSONObject("contents")
-                ?.optJSONObject("singleColumnBrowseResultsRenderer")
-                ?.optJSONArray("tabs")?.optJSONObject(0)
-                ?.optJSONObject("tabRenderer")?.optJSONObject("content")
-                ?.optJSONObject("sectionListRenderer")
-                ?.optJSONArray("contents")?.optJSONObject(0)
-                ?.optJSONObject("musicShelfRenderer")
-            val primaryShelf = twoColShelf ?: singleColShelf
-            if (primaryShelf != null) {
-                extractVideosRecursively(primaryShelf, rawTracks)
+                ?.optJSONArray("contents")
+            if (twoColSections != null) {
+                for (i in 0 until twoColSections.length()) {
+                    twoColSections.optJSONObject(i)?.optJSONObject("musicShelfRenderer")?.let { shelf ->
+                        extractVideosRecursively(shelf, rawTracks)
+                    }
+                }
+            }
+            if (rawTracks.isEmpty()) {
+                val singleColSections = resp.optJSONObject("contents")
+                    ?.optJSONObject("singleColumnBrowseResultsRenderer")
+                    ?.optJSONArray("tabs")?.optJSONObject(0)
+                    ?.optJSONObject("tabRenderer")?.optJSONObject("content")
+                    ?.optJSONObject("sectionListRenderer")
+                    ?.optJSONArray("contents")
+                if (singleColSections != null) {
+                    for (i in 0 until singleColSections.length()) {
+                        singleColSections.optJSONObject(i)?.optJSONObject("musicShelfRenderer")?.let { shelf ->
+                            extractVideosRecursively(shelf, rawTracks)
+                        }
+                    }
+                }
             }
             if (rawTracks.isEmpty()) {
                 extractVideosRecursively(resp, rawTracks)
@@ -1903,7 +1913,11 @@ object YouTubeSyncEngine {
                 ?.optJSONObject("text")
                 ?.optJSONArray("runs")
             if (runs != null && runs.length() > 0) {
-                title = runs.optJSONObject(0)?.optString("text")?.trim() ?: ""
+                val sb = StringBuilder()
+                for (r in 0 until runs.length()) {
+                    sb.append(runs.optJSONObject(r)?.optString("text").orEmpty())
+                }
+                title = sb.toString().trim()
             }
         }
         if (title.isBlank()) return null

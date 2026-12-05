@@ -147,7 +147,7 @@ fun PlaylistDetailScreen(
                 YouTubeSyncEngine.fetchPlaylistVideos(playlistId)
             }
         }
-        if (online.isNotEmpty()) {
+        if (online.isNotEmpty() && (!isAlbumPlaylist || online.size >= dynamicVideos.size || dynamicVideos.size <= 1)) {
             dynamicVideos = online
             val resolvedCover = com.videoguard.app.data.AlbumArtworkResolver.resolveArtwork(
                 albumId = playlistId,

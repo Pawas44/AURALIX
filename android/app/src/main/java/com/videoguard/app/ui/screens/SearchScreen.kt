@@ -53,6 +53,7 @@ import com.videoguard.app.ui.theme.YouTubeDarkBg
 import com.videoguard.app.ui.theme.YouTubeRed
 import com.videoguard.app.ui.theme.YTMusicBlack
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -105,7 +106,9 @@ fun SearchScreen(
                             isMusicOnly = isMusic,
                             page = searchPage
                         )
-                        val newItems = more.filter { it.id !in seenSearchIds }
+                        val tunedMore = com.videoguard.app.recommendation.RecommendationEngine
+                            .tuneSearchResultsForUser(searchQuery, more, isMusic)
+                        val newItems = tunedMore.filter { it.id !in seenSearchIds }
                         if (newItems.isNotEmpty()) {
                             seenSearchIds = seenSearchIds + newItems.map { it.id }
                             searchResults = searchResults + newItems
@@ -122,10 +125,9 @@ fun SearchScreen(
     val searchCategories = listOf("All", "Songs", "Albums", "Mixtapes", "Artists")
     var selectedCategory by remember { mutableStateOf("All") }
 
-    val presetChips = listOf(
-        "Malayalam", "Malayalam Songs", "The Weeknd", "Lofi Beats",
-        "Imagine Dragons", "Dua Lipa", "Taylor Swift", "Trending News"
-    )
+    val presetChips = remember(isMusic) {
+        com.videoguard.app.recommendation.RecommendationEngine.getPersonalizedPresetChips(isMusic)
+    }
 
     fun performSearch(query: String, category: String = selectedCategory) {
         if (query.isBlank()) return
@@ -174,9 +176,27 @@ fun SearchScreen(
                         return@launch
                     }
                 }
-                val results = YouTubeSearchEngine.searchVideos(targetQuery, isMusicOnly = isMusic, page = 0)
-                searchResults = results
-                seenSearchIds = results.map { it.id }.toSet()
+                val primaryJob = coroutineScope.async {
+                    YouTubeSearchEngine.searchVideos(targetQuery, isMusicOnly = isMusic, page = 0)
+                }
+                val expansionQuery = if (category == "All" || category == "Songs") {
+                    com.videoguard.app.recommendation.RecommendationEngine.getPersonalizedSearchExpansionQuery(trimmed, isMusic)
+                } else null
+                val tasteJob = expansionQuery?.let { eq ->
+                    coroutineScope.async {
+                        YouTubeSearchEngine.searchVideos(eq, isMusicOnly = isMusic, page = 0).take(5)
+                    }
+                }
+                val rawPrimary = primaryJob.await()
+                val rawTaste = tasteJob?.await().orEmpty()
+                val combined = (rawPrimary + rawTaste).distinctBy { it.id }
+                val tuned = com.videoguard.app.recommendation.RecommendationEngine.tuneSearchResultsForUser(
+                    query = trimmed,
+                    rawResults = combined,
+                    isMusicOnly = isMusic
+                )
+                searchResults = tuned
+                seenSearchIds = tuned.map { it.id }.toSet()
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {

@@ -963,12 +963,23 @@ class YouTubeSyncEngine: ObservableObject {
 
         var rawTracks: [VideoItem] = []
         let contentsNode = json["contents"] as? [String: Any]
-        let twoColShelf = (((((contentsNode?["twoColumnBrowseResultsRenderer"] as? [String: Any])?["secondaryContents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])?.first)?["musicShelfRenderer"] as? [String: Any]
-        let singleTabs = (contentsNode?["singleColumnBrowseResultsRenderer"] as? [String: Any])?["tabs"] as? [[String: Any]]
-        let singleTabContent = (singleTabs?.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any]
-        let singleColShelf = (((singleTabContent?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]])?.first)?["musicShelfRenderer"] as? [String: Any]
-        if let primaryShelf = twoColShelf ?? singleColShelf {
-            Self.extractVideosRecursively(primaryShelf, into: &rawTracks)
+        if let twoColSections = (((contentsNode?["twoColumnBrowseResultsRenderer"] as? [String: Any])?["secondaryContents"] as? [String: Any])?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+            for sec in twoColSections {
+                if let shelf = sec["musicShelfRenderer"] as? [String: Any] {
+                    Self.extractVideosRecursively(shelf, into: &rawTracks)
+                }
+            }
+        }
+        if rawTracks.isEmpty {
+            let singleTabs = (contentsNode?["singleColumnBrowseResultsRenderer"] as? [String: Any])?["tabs"] as? [[String: Any]]
+            let singleTabContent = (singleTabs?.first?["tabRenderer"] as? [String: Any])?["content"] as? [String: Any]
+            if let singleSections = (singleTabContent?["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] {
+                for sec in singleSections {
+                    if let shelf = sec["musicShelfRenderer"] as? [String: Any] {
+                        Self.extractVideosRecursively(shelf, into: &rawTracks)
+                    }
+                }
+            }
         }
         if rawTracks.isEmpty {
             Self.extractVideosRecursively(json, into: &rawTracks)
@@ -1489,7 +1500,7 @@ class YouTubeSyncEngine: ObservableObject {
         var title = ""
         if let firstCol = flexCols.first,
            let runs = ((firstCol["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] {
-            title = (runs.first?["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            title = runs.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
         }
         if title.isEmpty { return nil }
 

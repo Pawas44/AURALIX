@@ -336,4 +336,116 @@ final class RecommendationEngine: ObservableObject {
         self.feedState = finalFeed
         return finalFeed
     }
+
+    func tuneSearchResultsForUser(
+        query: String,
+        rawResults: [VideoItem],
+        isMusicOnly: Bool
+    ) -> [VideoItem] {
+        guard rawResults.count > 1 else { return rawResults }
+
+        let profile = UserTasteProfile.shared
+        let topArtists = profile.getTopArtists(limit: 10)
+        let topArtistWeights: [(String, Float)] = topArtists.enumerated().map { idx, a in
+            (a.artistName.lowercased().trimmingCharacters(in: .whitespacesAndNewlines), max(0.25, 1.0 - Float(idx) * 0.08))
+        }
+        let topGenres = profile.getTopGenres(limit: 5)
+            .map { $0.genre.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let userPlaylists = UserDataRepository.shared.playlists
+        let userHistory = UserDataRepository.shared.history
+        let likedPlaylist = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+        let likedIds = Set(likedPlaylist.map { $0.id })
+        let historyIds = Set(userHistory.map { $0.id })
+        let libraryArtists = Set(
+            (likedPlaylist + Array(userHistory.prefix(30)))
+                .map { profile.extractArtist($0).lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && $0 != "youtube music" && $0 != "youtube creator" }
+        )
+
+        let qLower = query.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        let qTokens = qLower.split(separator: " ").map { String($0) }.filter { $0.count >= 2 }
+
+        let channels = rawResults.filter { $0.category == "Channel" || $0.id.hasPrefix("channel_") }
+        let nonChannels = rawResults.filter { $0.category != "Channel" && !$0.id.hasPrefix("channel_") }
+            .filter { item in
+                let art = profile.extractArtist(item)
+                return art.isEmpty || !profile.isArtistHidden(art)
+            }
+
+        let scored: [(VideoItem, Float)] = nonChannels.enumerated().map { idx, item in
+            let titleLower = item.title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let artistClean = profile.extractArtist(item).lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let channelLower = item.channelName.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let albumLower = item.album.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let combinedText = "\(titleLower) \(artistClean) \(channelLower) \(item.mood.lowercased()) \(item.category.lowercased())"
+
+            var score: Float = max(0.10, 1.0 - Float(idx) * 0.025)
+
+            if titleLower == qLower || titleLower.hasPrefix(qLower) {
+                score += 1.35
+            } else if !qTokens.isEmpty && qTokens.allSatisfy({ titleLower.contains($0) || artistClean.contains($0) }) {
+                score += 0.65
+            }
+
+            if let (_, weight) = topArtistWeights.first(where: { fav, _ in
+                !fav.isEmpty && (artistClean.contains(fav) || (!artistClean.isEmpty && fav.contains(artistClean)) || channelLower.contains(fav))
+            }) {
+                score += 0.58 * weight
+            }
+
+            if !artistClean.isEmpty && libraryArtists.contains(where: { artistClean.contains($0) || $0.contains(artistClean) }) {
+                score += 0.28
+            }
+            if likedIds.contains(item.id) { score += 0.22 }
+            if historyIds.contains(item.id) { score += 0.12 }
+
+            if topGenres.contains(where: { combinedText.contains($0) }) {
+                score += 0.15
+            }
+
+            if isMusicOnly && (item.isMusicTrack || (!albumLower.isEmpty && albumLower != "single")) {
+                score += 0.08
+            }
+
+            return (item, score)
+        }.sorted { $0.1 > $1.1 }
+
+        var seen = Set<String>()
+        return (channels + scored.map { $0.0 }).filter { seen.insert($0.id).inserted }
+    }
+
+    func getPersonalizedSearchExpansionQuery(query: String, isMusicOnly: Bool) -> String? {
+        guard isMusicOnly else { return nil }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = trimmed.split(separator: " ")
+        guard !words.isEmpty && words.count <= 3 else { return nil }
+        let lower = trimmed.lowercased()
+        guard let topArtist = UserTasteProfile.shared.getTopArtists(limit: 3)
+            .map({ $0.artistName.trimmingCharacters(in: .whitespacesAndNewlines) })
+            .first(where: { !$0.isEmpty && !lower.contains($0.lowercased()) }) else {
+            return nil
+        }
+        return "\(trimmed) \(topArtist)"
+    }
+
+    func getPersonalizedPresetChips(isMusic: Bool) -> [String] {
+        if !isMusic {
+            return ["Trending News", "Tech Review", "Coding", "Podcasts", "Documentaries", "Live Music"]
+        }
+        let favArtists = UserTasteProfile.shared.getTopArtists(limit: 4)
+            .map { $0.artistName.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let favGenres = UserTasteProfile.shared.getTopGenres(limit: 2)
+            .map { "\($0.genre.trimmingCharacters(in: .whitespacesAndNewlines)) songs" }
+            .filter { $0.count > 6 }
+        let historyArtists = UserDataRepository.shared.history
+            .map { UserTasteProfile.shared.extractArtist($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && $0 != "YouTube Music" && $0 != "YouTube Creator" }
+
+        var seen = Set<String>()
+        let raw = favArtists + Array(historyArtists.prefix(3)) + favGenres + ["Lofi Beats", "The Weeknd", "Late Night Mix", "Workout Mix"]
+        return Array(raw.filter { seen.insert($0).inserted }.prefix(8))
+    }
 }

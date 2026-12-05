@@ -403,11 +403,11 @@ struct PlaylistDetailView: View {
         }
 
     private func refreshVideos() async {
-        // 1. If it's an album (starts with MPREb_, OLAK5uy_, or album_), use AlbumDataRepository
-        if playlistId.hasPrefix("MPREb_") || playlistId.hasPrefix("OLAK5uy_") || playlistId.hasPrefix("album_") {
+        // 1. If it's an album (starts with MPREb_, OLAK5uy_, user_album_, or album_), use AlbumDataRepository
+        if playlistId.hasPrefix("MPREb_") || playlistId.hasPrefix("OLAK5uy_") || playlistId.hasPrefix("album_") || playlistId.hasPrefix("user_album_") {
             let albumTracks = await AlbumDataRepository.shared.getOrFetchAlbumTracks(albumId: playlistId, albumTitle: playlist.title)
             await MainActor.run {
-                if !albumTracks.isEmpty {
+                if !albumTracks.isEmpty && (albumTracks.count >= currentVideos.count || currentVideos.count <= 1) {
                     currentVideos = albumTracks
                 }
                 isLoading = false

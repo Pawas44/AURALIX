@@ -355,4 +355,126 @@ object RecommendationEngine {
             _feedState.value = finalFeed
             finalFeed
         }
+
+    /**
+     * Re-ranks search results using the listener's taste profile, liked songs, library artists,
+     * and genre affinity while keeping exact query hits locked at the top.
+     */
+    fun tuneSearchResultsForUser(
+        query: String,
+        rawResults: List<VideoItem>,
+        isMusicOnly: Boolean
+    ): List<VideoItem> {
+        if (rawResults.size <= 1) return rawResults
+
+        val profile = UserTasteProfile.get()
+        val topArtists = profile.getTopArtists(limit = 10)
+        val topArtistWeights = topArtists.mapIndexed { idx, a ->
+            a.artistName.lowercase().trim() to (1.0f - idx * 0.08f).coerceAtLeast(0.25f)
+        }
+        val topGenres = profile.getTopGenres(limit = 5).map { it.genre.lowercase().trim() }.filter { it.isNotBlank() }
+
+        val likedPlaylist = UserDataRepository.playlists.value.find { it.id == "liked_videos" }?.videos.orEmpty()
+        val likedIds = likedPlaylist.map { it.id }.toSet()
+        val historyIds = UserDataRepository.history.value.map { it.id }.toSet()
+        val libraryArtists = (likedPlaylist + UserDataRepository.history.value.take(30))
+            .map { profile.extractArtist(it).lowercase().trim() }
+            .filter { it.isNotBlank() && it != "youtube music" && it != "youtube creator" }
+            .toSet()
+
+        val qLower = query.lowercase().trim()
+        val qTokens = qLower.split(Regex("\\s+")).filter { it.length >= 2 }
+
+        // Preserve channel cards at their original top spots if any
+        val channels = rawResults.filter { it.category == "Channel" || it.id.startsWith("channel_") }
+        val nonChannels = rawResults.filterNot { it.category == "Channel" || it.id.startsWith("channel_") }
+            .filterNot { item ->
+                val a = profile.extractArtist(item)
+                a.isNotBlank() && profile.isArtistHidden(a)
+            }
+
+        val scored = nonChannels.mapIndexed { idx, item ->
+            val titleLower = item.title.lowercase().trim()
+            val artistClean = profile.extractArtist(item).lowercase().trim()
+            val channelLower = item.channelName.lowercase().trim()
+            val albumLower = item.album.lowercase().trim()
+            val combinedText = "$titleLower $artistClean $channelLower ${item.mood.lowercase()} ${item.category.lowercase()}"
+
+            // Base YouTube relevance score
+            var score = (1.0f - idx * 0.025f).coerceAtLeast(0.10f)
+
+            // Exact or very strong query match lock so explicitly searched songs stay #1
+            if (titleLower == qLower || titleLower.startsWith(qLower)) {
+                score += 1.35f
+            } else if (qTokens.isNotEmpty() && qTokens.all { titleLower.contains(it) || artistClean.contains(it) }) {
+                score += 0.65f
+            }
+
+            // User's Top Taste Artists boost
+            topArtistWeights.firstOrNull { (fav, _) ->
+                fav.isNotBlank() && (artistClean.contains(fav) || fav.contains(artistClean.ifBlank { "\u0000" }) || channelLower.contains(fav))
+            }?.let { (_, w) ->
+                score += 0.58f * w
+            }
+
+            // Library / Liked / History familiarity
+            if (artistClean.isNotBlank() && libraryArtists.any { lib -> artistClean.contains(lib) || lib.contains(artistClean) }) {
+                score += 0.28f
+            }
+            if (item.id in likedIds) score += 0.22f
+            if (item.id in historyIds) score += 0.12f
+
+            // Genre alignment boost
+            if (topGenres.any { g -> combinedText.contains(g) }) {
+                score += 0.15f
+            }
+
+            // Slight official music preference in Music mode
+            if (isMusicOnly && (item.isMusicTrack || (albumLower.isNotBlank() && albumLower != "single"))) {
+                score += 0.08f
+            }
+
+            item to score
+        }.sortedByDescending { it.second }.map { it.first }
+
+        return (channels + scored).distinctBy { it.id }
+    }
+
+    /**
+     * Suggests a taste-aligned expansion query (e.g. "sad songs Talha Anjum") when searching a generic/mood phrase.
+     */
+    fun getPersonalizedSearchExpansionQuery(query: String, isMusicOnly: Boolean): String? {
+        if (!isMusicOnly) return null
+        val trimmed = query.trim()
+        val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.isEmpty() || words.size > 3) return null
+        val lower = trimmed.lowercase()
+        val profile = UserTasteProfile.get()
+        val topArtist = profile.getTopArtists(limit = 3)
+            .map { it.artistName.trim() }
+            .firstOrNull { it.isNotBlank() && !lower.contains(it.lowercase()) }
+            ?: return null
+        return "$trimmed $topArtist"
+    }
+
+    /**
+     * Builds dynamic Search preset chips tailored to the user's top artists & genres.
+     */
+    fun getPersonalizedPresetChips(isMusic: Boolean): List<String> {
+        if (!isMusic) {
+            return listOf("Trending News", "Tech Review", "Coding", "Podcasts", "Documentaries", "Live Music")
+        }
+        val profile = UserTasteProfile.get()
+        val favArtists = profile.getTopArtists(limit = 4).map { it.artistName.trim() }.filter { it.isNotBlank() }
+        val favGenres = profile.getTopGenres(limit = 2).map { "${it.genre} songs".trim() }.filter { it.length > 6 }
+        val historyArtists = UserDataRepository.history.value
+            .map { profile.extractArtist(it).trim() }
+            .filter { it.isNotBlank() && it != "YouTube Music" && it != "YouTube Creator" }
+            .distinct()
+            .take(3)
+        val combined = (favArtists + historyArtists + favGenres + listOf(
+            "Lofi Beats", "The Weeknd", "Late Night Mix", "Workout Mix"
+        )).distinct()
+        return combined.take(8)
+    }
 }

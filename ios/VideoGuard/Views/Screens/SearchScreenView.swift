@@ -22,15 +22,11 @@ struct SearchScreenView: View {
     @State private var seenIds = Set<String>()
     @State private var debounceTask: Task<Void, Never>? = nil
 
-    private let presetChips = [
-        "The Weeknd", "Lofi Beats", "Imagine Dragons",
-        "Dua Lipa", "Taylor Swift", "Trending News", "Tech Review"
-    ]
-
     private let musicCategories = ["All", "Songs", "Albums", "Mixtapes", "Artists"]
 
     var body: some View {
         let isMusic = appMode == .youtubeMusic
+        let presetChips = RecommendationEngine.shared.getPersonalizedPresetChips(isMusic: isMusic)
 
         VStack(spacing: 0) {
             // Top Search Input Bar
@@ -592,10 +588,29 @@ struct SearchScreenView: View {
 
         Task {
             let isMusic = appMode == .youtubeMusic
-            let results = await YouTubeSearchEngine.searchVideos(
+            async let primaryTask = YouTubeSearchEngine.searchVideos(
                 query: trimmed,
                 isMusicOnly: isMusic,
                 page: 0
+            )
+            let expansionQuery = await RecommendationEngine.shared.getPersonalizedSearchExpansionQuery(
+                query: trimmed,
+                isMusicOnly: isMusic
+            )
+            async let tasteTask: [VideoItem] = {
+                guard let eq = expansionQuery else { return [] }
+                let extra = await YouTubeSearchEngine.searchVideos(query: eq, isMusicOnly: isMusic, page: 0)
+                return Array(extra.prefix(5))
+            }()
+
+            let primaryResults = await primaryTask
+            let tasteResults = await tasteTask
+            var seenCombined = Set<String>()
+            let combined = (primaryResults + tasteResults).filter { seenCombined.insert($0.id).inserted }
+            let tunedResults = await RecommendationEngine.shared.tuneSearchResultsForUser(
+                query: trimmed,
+                rawResults: combined,
+                isMusicOnly: isMusic
             )
 
             var albums: [AlbumItem] = []
@@ -604,9 +619,9 @@ struct SearchScreenView: View {
             }
 
             await MainActor.run {
-                self.searchResults = results
+                self.searchResults = tunedResults
                 self.albumResults = albums
-                self.seenIds = Set(results.map { $0.id })
+                self.seenIds = Set(tunedResults.map { $0.id })
                 self.isSearching = false
             }
         }
@@ -622,7 +637,12 @@ struct SearchScreenView: View {
 
         Task {
             let more = await YouTubeSearchEngine.searchVideos(query: q, isMusicOnly: isMusic, page: pageToFetch)
-            let newItems = more.filter { !seenIds.contains($0.id) }
+            let tunedMore = await RecommendationEngine.shared.tuneSearchResultsForUser(
+                query: q,
+                rawResults: more,
+                isMusicOnly: isMusic
+            )
+            let newItems = tunedMore.filter { !seenIds.contains($0.id) }
             await MainActor.run {
                 if !newItems.isEmpty {
                     seenIds.formUnion(newItems.map { $0.id })
