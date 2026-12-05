@@ -124,6 +124,7 @@ fun YouTubeVideoPlayer(
         contentAlignment = androidx.compose.ui.Alignment.Center
     ) {
         val initialYtQuality = when {
+            PlaybackController.playbackQuality.value.contains("Auto", ignoreCase = true) -> "default"
             PlaybackController.playbackQuality.value.contains("720") -> "hd720"
             PlaybackController.playbackQuality.value.contains("480") -> "large"
             PlaybackController.playbackQuality.value.contains("360") -> "medium"
@@ -400,12 +401,11 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
               window.currentVideoId = id;
               window.userWantsPlay = true;
               window.isLoadingNewVideo = true;
-              enforceVideoQuality(window.targetQuality);
               setTimeout(function() {
                 if (window.currentVideoId === id) {
                   window.isLoadingNewVideo = false;
                 }
-              }, 2500);
+              }, 2000);
 
               if (window.ytPlayer && typeof window.ytPlayer.loadVideoById === 'function') {
                 try {
@@ -413,11 +413,9 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
                     'videoId': id,
                     'startSeconds': 0
                   });
-                  window.ytPlayer.playVideo();
                 } catch(e) {
                   try {
                     window.ytPlayer.loadVideoById(id, 0);
-                    window.ytPlayer.playVideo();
                   } catch(e2) {}
                 }
               } else {
@@ -435,7 +433,6 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
                   }), '*');
                 }
               }
-              enforceVideoQuality(window.targetQuality);
             }
 
             function seekTo(seconds) {

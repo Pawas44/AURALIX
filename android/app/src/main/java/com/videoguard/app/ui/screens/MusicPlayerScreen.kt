@@ -46,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -1294,32 +1295,31 @@ fun MusicPlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Shuffle Button with Label (Single click target)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // Sleek Shuffle Toggle (circular frosted accent badge)
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { com.videoguard.app.service.PlaybackController.toggleShuffle() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(if (isShuffle) Color(0xFF22D3EE).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+                    .border(
+                        width = if (isShuffle) 1.dp else 0.7.dp,
+                        color = if (isShuffle) Color(0xFF22D3EE).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        shape = CircleShape
+                    )
+                    .clickable { com.videoguard.app.service.PlaybackController.toggleShuffle() },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Shuffle,
+                    imageVector = Icons.Rounded.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (isShuffle) YTMusicRedAccent else Color(0xFFAAAAAA),
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Shuffle",
-                    color = if (isShuffle) YTMusicRedAccent else Color(0xFFAAAAAA),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    tint = if (isShuffle) Color(0xFF22D3EE) else Color.White.copy(alpha = 0.76f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             IconButton(onClick = onPrevTrack, modifier = Modifier.size(48.dp)) {
                 Icon(
-                    imageVector = Icons.Default.SkipPrevious,
+                    imageVector = Icons.Rounded.SkipPrevious,
                     contentDescription = "Previous",
                     tint = Color.White,
                     modifier = Modifier.size(36.dp)
@@ -1336,7 +1336,7 @@ fun MusicPlayerScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = if (isPlaying) "Pause" else "Play",
                     tint = Color.Black,
                     modifier = Modifier.size(38.dp)
@@ -1345,33 +1345,32 @@ fun MusicPlayerScreen(
 
             IconButton(onClick = onNextTrack, modifier = Modifier.size(48.dp)) {
                 Icon(
-                    imageVector = Icons.Default.SkipNext,
+                    imageVector = Icons.Rounded.SkipNext,
                     contentDescription = "Next",
                     tint = Color.White,
                     modifier = Modifier.size(36.dp)
                 )
             }
 
-            // Loop Button with Label (Single click target)
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+            // Sleek Loop Toggle (circular frosted accent badge with RepeatOne indicator)
+            Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { com.videoguard.app.service.PlaybackController.toggleLoop() }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(if (isRepeat) Color(0xFF22D3EE).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+                    .border(
+                        width = if (isRepeat) 1.dp else 0.7.dp,
+                        color = if (isRepeat) Color(0xFF22D3EE).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
+                        shape = CircleShape
+                    )
+                    .clickable { com.videoguard.app.service.PlaybackController.toggleLoop() },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Repeat,
+                    imageVector = if (isRepeat) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = "Loop",
-                    tint = if (isRepeat) YTMusicRedAccent else Color(0xFFAAAAAA),
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Loop",
-                    color = if (isRepeat) YTMusicRedAccent else Color(0xFFAAAAAA),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    tint = if (isRepeat) Color(0xFF22D3EE) else Color.White.copy(alpha = 0.76f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
         } // End of Playback Controls Row
@@ -1583,30 +1582,61 @@ fun MusicPlayerScreen(
     }
 
     if (isResolvingAlbum) {
-        AlertDialog(
-            onDismissRequest = { isResolvingAlbum = false },
-            containerColor = Color(0xFF1B1C28),
-            shape = RoundedCornerShape(18.dp),
-            text = {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { isResolvingAlbum = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xF514151E),
+                border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.28f)),
+                shadowElevation = 18.dp
+            ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF38BDF8),
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.5.dp
-                    )
-                    Text(
-                        text = "Loading album details...",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        AsyncImage(
+                            model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF22D3EE),
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.4.dp
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Opening Album",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Fetching release & tracklist...",
+                            color = Color(0xFF9EA4B8),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            },
-            confirmButton = {}
-        )
+            }
+        }
     }
 
     unavailableAlbumTrack?.let { relTrack ->

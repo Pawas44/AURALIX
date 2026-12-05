@@ -360,17 +360,18 @@ fun QueueBottomSheet(
                         }
                     }
 
-                    // Floating CLEAR pill centered just above bottom bar (Screenshot 1)
+                    // Floating CLEAR pill centered cleanly at the bottom
                     if (upcomingItems.isNotEmpty()) {
                         Surface(
                             onClick = { showClearConfirmDialog = true },
                             shape = RoundedCornerShape(22.dp),
                             color = Color(0xEB272932),
-                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.14f)),
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
                             shadowElevation = 8.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp)
+                                .navigationBarsPadding()
+                                .padding(bottom = 22.dp)
                         ) {
                             Text(
                                 text = "CLEAR",
@@ -378,54 +379,9 @@ fun QueueBottomSheet(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.9.sp,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                                modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp)
                             )
                         }
-                    }
-                }
-
-                // Pinned Bottom Playback Bar inside Queue Screen (Screenshot 1)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = nowPlayingItem.title,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = nowPlayingItem.artist.ifBlank { nowPlayingItem.channelName },
-                            color = Color(0xFFB3B6C0),
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    IconButton(
-                        onClick = onPlayPauseToggle,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
                     }
                 }
             }

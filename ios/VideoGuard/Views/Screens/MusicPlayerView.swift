@@ -428,7 +428,7 @@ struct MusicPlayerView: View {
                     .presentationDetents([.height(520)])
             case .cast:
                 CastDeviceSheetView(onDismiss: { activeSheet = nil })
-                    .presentationDetents([.height(320)])
+                    .presentationDetents([.height(380)])
             }
         }
         .fullScreenCover(isPresented: $showFullQueueScreen) {
@@ -466,17 +466,43 @@ struct MusicPlayerView: View {
         .overlay {
             if isResolvingAlbum {
                 ZStack {
-                    Color.black.opacity(0.45).ignoresSafeArea()
-                    HStack(spacing: 12) {
-                        ProgressView().tint(.white)
-                        Text("Loading album details...")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.white)
+                    Color.black.opacity(0.55).ignoresSafeArea()
+                    HStack(spacing: 14) {
+                        ZStack {
+                            AsyncImage(url: URL(string: track.thumbnailUrl)) { img in
+                                img.resizable().aspectRatio(contentMode: .fill)
+                            } placeholder: {
+                                Rectangle().fill(Color.white.opacity(0.08))
+                            }
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.black.opacity(0.45))
+                                .frame(width: 48, height: 48)
+
+                            ProgressView()
+                                .tint(Color(hex: 0x22D3EE))
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Opening Album")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundColor(.white)
+                            Text("Fetching release & tracklist...")
+                                .font(.system(size: 12))
+                                .foregroundColor(Color(hex: 0x9EA4B8))
+                        }
                     }
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 18)
                     .padding(.vertical, 14)
-                    .background(Color(hex: 0x1B1C28))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .background(Color(hex: 0x14151E).opacity(0.96))
+                    .clipShape(RoundedRectangle(cornerRadius: 20))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20)
+                            .strokeBorder(Color(hex: 0x22D3EE).opacity(0.32), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.45), radius: 18, x: 0, y: 8)
                 }
             }
         }
@@ -699,9 +725,15 @@ struct MusicPlayerView: View {
         HStack {
             Button(action: { playbackService.toggleShuffle() }) {
                 Image(systemName: "shuffle")
-                    .font(.system(size: 18))
-                    .foregroundColor(playbackService.isShuffled ? AppTheme.ytMusicRedAccent : Color(hex: 0xAAAAAA))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(playbackService.isShuffled ? Color(hex: 0x22D3EE) : Color.white.opacity(0.76))
                     .frame(width: 42, height: 42)
+                    .background(playbackService.isShuffled ? Color(hex: 0x22D3EE).opacity(0.16) : Color.white.opacity(0.06))
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(playbackService.isShuffled ? Color(hex: 0x22D3EE).opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1)
+                    )
             }
 
             Spacer()
@@ -740,9 +772,15 @@ struct MusicPlayerView: View {
 
             Button(action: { playbackService.toggleRepeat() }) {
                 Image(systemName: playbackService.repeatMode == .one ? "repeat.1" : "repeat")
-                    .font(.system(size: 18))
-                    .foregroundColor(playbackService.repeatMode != .off ? AppTheme.ytMusicRedAccent : Color(hex: 0xAAAAAA))
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(playbackService.repeatMode != .off ? Color(hex: 0x22D3EE) : Color.white.opacity(0.76))
                     .frame(width: 42, height: 42)
+                    .background(playbackService.repeatMode != .off ? Color(hex: 0x22D3EE).opacity(0.16) : Color.white.opacity(0.06))
+                    .clipShape(Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(playbackService.repeatMode != .off ? Color(hex: 0x22D3EE).opacity(0.55) : Color.white.opacity(0.08), lineWidth: 1)
+                    )
             }
         }
     }
@@ -964,60 +1002,22 @@ private struct MusicQueueSheetView: View {
                 .environment(\.editMode, .constant(upcomingItems.count > 1 ? .active : .inactive))
             }
 
-            VStack(spacing: 10) {
-                if !upcomingItems.isEmpty {
-                    Button(action: { showClearConfirm = true }) {
-                        Text("CLEAR")
-                            .font(.system(size: 12, weight: .bold))
-                            .tracking(0.8)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 10)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                            )
-                    }
+            if !upcomingItems.isEmpty {
+                Button(action: { showClearConfirm = true }) {
+                    Text("CLEAR")
+                        .font(.system(size: 12, weight: .bold))
+                        .tracking(0.8)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 26)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.16))
+                        .clipShape(Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.18), lineWidth: 1)
+                        )
                 }
-
-                HStack(spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(nowPlayingItem.title)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                        Text(nowPlayingItem.artist.isEmpty ? nowPlayingItem.channelName : nowPlayingItem.artist)
-                            .font(.system(size: 13))
-                            .foregroundColor(Color.white.opacity(0.68))
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Button(action: onPlayPauseToggle) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.white.opacity(0.16))
-                                .frame(width: 46, height: 46)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                                )
-                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(.white)
-                        }
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.35), Color.black.opacity(0.85)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
+                .padding(.bottom, 26)
             }
         }
         .preferredColorScheme(.dark)
@@ -1438,69 +1438,136 @@ private struct CastDeviceSheetView: View {
         }
     }
 
+    private var activeDeviceLabel: String {
+        externalOutputs.first?.portName ?? "iPhone Speaker"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Connect to a device")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0x22D3EE).opacity(0.18))
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color(hex: 0x22D3EE).opacity(0.35), lineWidth: 1)
+                        )
+                    Image(systemName: "airplayaudio")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(Color(hex: 0x22D3EE))
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Connect to a device")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                    Text("AirPlay, Bluetooth & local speaker")
+                        .font(.system(size: 12))
+                        .foregroundColor(Color(hex: 0x9EA4B8))
+                }
+
                 Spacer()
-                Button("Close", action: onDismiss)
-                    .foregroundColor(Color(hex: 0x38BDF8))
+
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(Circle())
+                }
             }
 
-            Divider().background(Color.white.opacity(0.1))
-
-            if externalOutputs.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "hifispeaker")
-                        .font(.system(size: 28))
-                        .foregroundColor(Color(hex: 0x8E90A2))
-                    Text("No external cast devices active")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(.white)
-                    Text("Use the AirPlay button below to select a nearby AirPlay or Bluetooth speaker.")
-                        .font(.system(size: 12))
-                        .foregroundColor(Color(hex: 0x8E90A2))
-                        .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: 0x22D3EE).opacity(0.16))
+                        .frame(width: 42, height: 42)
+                    Image(systemName: externalOutputs.isEmpty ? "iphone" : "hifispeaker.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(Color(hex: 0x22D3EE))
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
-            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(activeDeviceLabel)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Text("Listening on this output")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(Color(hex: 0x22D3EE))
+                }
+                Spacer()
+                Text("ACTIVE")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.8)
+                    .foregroundColor(Color(hex: 0x22D3EE))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(Color(hex: 0x22D3EE).opacity(0.16))
+                    .clipShape(Capsule())
+            }
+            .padding(14)
+            .background(Color(hex: 0x171A24))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color(hex: 0x22D3EE).opacity(0.35), lineWidth: 1)
+            )
+
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: 38, height: 38)
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AirPlay & Wireless Speakers")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text("Tap the AirPlay icon to choose a speaker or TV")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(Color(hex: 0x9EA4B8))
+                }
+                Spacer()
+                AirPlayRoutePickerRepresentable(tintColor: .white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white.opacity(0.12))
+                    .clipShape(Circle())
+            }
+            .padding(14)
+            .background(Color.white.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
+
+            if !externalOutputs.isEmpty {
                 ForEach(externalOutputs, id: \.uid) { output in
                     HStack(spacing: 12) {
-                        Image(systemName: "airplayaudio")
-                            .foregroundColor(Color(hex: 0x38BDF8))
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(Color(hex: 0x22D3EE))
                         Text(output.portName)
                             .foregroundColor(.white)
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 13.5, weight: .semibold))
                         Spacer()
-                        Text("Connected")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(Color(hex: 0x38BDF8))
                     }
-                    .padding(12)
-                    .background(Color.white.opacity(0.06))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.white.opacity(0.04))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
             }
 
-            HStack {
-                Text("Open System AirPlay Picker")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
-                Spacer()
-                AirPlayRoutePickerRepresentable(tintColor: .white)
-                    .frame(width: 36, height: 36)
-            }
-            .padding(12)
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-
             Spacer(minLength: 0)
         }
         .padding(20)
-        .background(Color(hex: 0x12131F).ignoresSafeArea())
+        .background(Color(hex: 0x101219).ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 }
 

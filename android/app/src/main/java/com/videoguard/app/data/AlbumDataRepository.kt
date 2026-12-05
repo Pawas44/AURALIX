@@ -495,11 +495,33 @@ object AlbumDataRepository {
                 (!alb.releaseType.equals("Single", ignoreCase = true) && alb.trackCount != 1)
         }
 
-        fun albumContainsSong(alb: AlbumItem, fetchedTracks: List<VideoItem>, targetKey: String): Boolean {
-            return fetchedTracks.any { candTrack ->
-                candTrack.id == track.id ||
-                    (targetKey.isNotBlank() && normalizeKey(candTrack.title) == targetKey)
+        fun artistOverlaps(alb: AlbumItem, fetchedTracks: List<VideoItem>): Boolean {
+            if (primaryArtist.isBlank()) return true
+            val trackArtists = listOf(rawArtist, primaryArtist)
+                .flatMap { it.lowercase().split(Regex("[^a-z0-9\\u0900-\\u097f]+")) }
+                .filter { it.length >= 2 }
+                .toSet()
+            if (trackArtists.isEmpty()) return true
+            val pool = buildList {
+                add(alb.artist)
+                fetchedTracks.forEach { add(it.artist); add(it.channelName) }
             }
+            return pool.any { cand ->
+                val lower = cand.lowercase()
+                lower.contains(primaryArtist, ignoreCase = true) ||
+                    rawArtist.contains(cand, ignoreCase = true) ||
+                    trackArtists.any { tok -> lower.contains(tok) }
+            }
+        }
+
+        fun albumContainsSong(alb: AlbumItem, fetchedTracks: List<VideoItem>, targetKey: String): Boolean {
+            if (fetchedTracks.any { it.id == track.id }) return true
+            if (targetKey.isBlank()) return false
+            val titleMatch = fetchedTracks.firstOrNull { candTrack ->
+                val ck = normalizeKey(candTrack.title)
+                ck == targetKey || (ck.length >= 5 && targetKey.length >= 5 && (ck.contains(targetKey) || targetKey.contains(ck)))
+            } ?: return false
+            return artistOverlaps(alb, listOf(titleMatch))
         }
 
         val targetTitleKey = normalizeKey(cleanTitle)
@@ -529,13 +551,14 @@ object AlbumDataRepository {
             } catch (_: Exception) {
                 null
             }
-            if (innerTubeAlbum != null && innerTubeAlbum.title.isNotBlank()) {
-                val finalTracks = innerTubeAlbum.tracks.ifEmpty { listOf(track.copy(album = innerTubeAlbum.title)) }
-                val populated = innerTubeAlbum.copy(tracks = finalTracks, trackCount = finalTracks.size)
-                if (isMultiTrackAlbum(populated)) {
-                    return@withContext populated
+            if (innerTubeAlbum != null && innerTubeAlbum.title.isNotBlank() && innerTubeAlbum.tracks.isNotEmpty()) {
+                val populated = innerTubeAlbum.copy(trackCount = innerTubeAlbum.tracks.size)
+                if (albumContainsSong(populated, populated.tracks, targetTitleKey)) {
+                    if (isMultiTrackAlbum(populated)) {
+                        return@withContext populated
+                    }
+                    fallbackSingle = populated
                 }
-                fallbackSingle = populated
             }
         }
 
@@ -549,10 +572,12 @@ object AlbumDataRepository {
             }
             if (localByName != null && (isMultiTrackAlbum(localByName) || !localByName.id.startsWith("user_album_"))) {
                 val fetchedTracks = if (localByName.tracks.isNotEmpty()) localByName.tracks else getOrFetchAlbumTracks(localByName)
-                return@withContext localByName.copy(
-                    tracks = fetchedTracks,
-                    trackCount = if (localByName.trackCount > 0) localByName.trackCount else fetchedTracks.size
-                )
+                if (fetchedTracks.isEmpty() || albumContainsSong(localByName, fetchedTracks, targetTitleKey)) {
+                    return@withContext localByName.copy(
+                        tracks = fetchedTracks,
+                        trackCount = if (localByName.trackCount > 0) localByName.trackCount else fetchedTracks.size
+                    )
+                }
             }
 
             val remoteMatches = searchAlbums("$rawAlbum $primaryArtist".trim()).ifEmpty { searchAlbums(rawAlbum) }
@@ -560,20 +585,20 @@ object AlbumDataRepository {
             val bestNamed = remoteMatches.firstOrNull { cand ->
                 normalizeKey(cand.title) == albumKey &&
                     (primaryArtist.isBlank() || cand.artist.contains(primaryArtist, ignoreCase = true) || rawArtist.contains(cand.artist, ignoreCase = true))
-            } ?: remoteMatches.firstOrNull { cand ->
-                cand.title.contains(rawAlbum, ignoreCase = true) || rawAlbum.contains(cand.title, ignoreCase = true)
             }
 
             if (bestNamed != null) {
                 val fetchedTracks = getOrFetchAlbumTracks(bestNamed)
-                val populated = bestNamed.copy(
-                    tracks = fetchedTracks.ifEmpty { listOf(track.copy(album = bestNamed.title)) },
-                    trackCount = fetchedTracks.size.takeIf { it > 0 } ?: bestNamed.trackCount
-                )
-                if (isMultiTrackAlbum(populated)) {
-                    return@withContext populated
+                if (fetchedTracks.isNotEmpty() && albumContainsSong(bestNamed, fetchedTracks, targetTitleKey)) {
+                    val populated = bestNamed.copy(
+                        tracks = fetchedTracks,
+                        trackCount = fetchedTracks.size
+                    )
+                    if (isMultiTrackAlbum(populated)) {
+                        return@withContext populated
+                    }
+                    if (fallbackSingle == null) fallbackSingle = populated
                 }
-                if (fallbackSingle == null) fallbackSingle = populated
             }
         }
 
@@ -591,12 +616,11 @@ object AlbumDataRepository {
                 } catch (_: Exception) {
                     null
                 } ?: continue
-                if (isMultiTrackAlbum(rel) && albumContainsSong(rel, rel.tracks, targetTitleKey)) {
+                if (!albumContainsSong(rel, rel.tracks, targetTitleKey)) continue
+                if (isMultiTrackAlbum(rel)) {
                     return@withContext rel
                 }
-                if (fallbackSingle == null && albumContainsSong(rel, rel.tracks, targetTitleKey)) {
-                    fallbackSingle = rel
-                }
+                if (fallbackSingle == null) fallbackSingle = rel
             }
 
             // 5. YouTube Music Albums search (prioritize multi-track Albums/EPs/Mixtapes before Singles)
@@ -613,10 +637,11 @@ object AlbumDataRepository {
                 } catch (_: Exception) {
                     emptyList()
                 }
-                val containsTrack = albumContainsSong(candidate, fetchedTracks, targetTitleKey)
+                val containsTrack = fetchedTracks.isNotEmpty() && albumContainsSong(candidate, fetchedTracks, targetTitleKey)
                 val isExplicitSingleMatch = candidate.releaseType.equals("Single", ignoreCase = true) &&
                     targetTitleKey.isNotBlank() &&
-                    normalizeKey(candidate.title) == targetTitleKey
+                    normalizeKey(candidate.title) == targetTitleKey &&
+                    artistOverlaps(candidate, fetchedTracks)
 
                 if (containsTrack || isExplicitSingleMatch) {
                     val finalTracks = fetchedTracks.ifEmpty { listOf(track.copy(album = candidate.title)) }

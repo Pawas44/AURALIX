@@ -3,6 +3,7 @@ package com.videoguard.app.ui.components
 import android.content.Intent
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -290,30 +291,61 @@ fun SongContextMenuSheet(
     }
 
     if (isResolvingAlbum) {
-        AlertDialog(
-            onDismissRequest = { isResolvingAlbum = false },
-            containerColor = Color(0xFF1B1C28),
-            shape = RoundedCornerShape(18.dp),
-            text = {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { isResolvingAlbum = false }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xF514151E),
+                border = BorderStroke(1.dp, Color(0xFF22D3EE).copy(alpha = 0.28f)),
+                shadowElevation = 18.dp
+            ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF38BDF8),
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.5.dp
-                    )
-                    Text(
-                        text = "Loading album details...",
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        AsyncImage(
+                            model = ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.Black.copy(alpha = 0.45f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color(0xFF22D3EE),
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.4.dp
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Opening Album",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Fetching release & tracklist...",
+                            color = Color(0xFF9EA4B8),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-            },
-            confirmButton = {}
-        )
+            }
+        }
     }
 
     unavailableAlbumTrack?.let { relTrack ->

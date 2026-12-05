@@ -827,7 +827,7 @@ class YouTubeSyncEngine: ObservableObject {
         func findSelectedPanelBrowseId(_ node: Any) -> String? {
             if let dict = node as? [String: Any] {
                 if let panel = dict["playlistPanelVideoRenderer"] as? [String: Any],
-                   (panel["selected"] as? Bool) == true,
+                   ((panel["videoId"] as? String) == videoId || (panel["selected"] as? Bool) == true),
                    let bid = findMprebInNode(panel) {
                     return bid
                 }
@@ -842,7 +842,7 @@ class YouTubeSyncEngine: ObservableObject {
             return nil
         }
 
-        if let bid = findSelectedPanelBrowseId(resp) ?? findMprebInNode(resp) {
+        if let bid = findSelectedPanelBrowseId(resp) {
             return await fetchAlbumRelease(browseId: bid)
         }
         return nil

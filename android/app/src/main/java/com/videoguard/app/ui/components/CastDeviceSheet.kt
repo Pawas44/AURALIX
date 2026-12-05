@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -79,8 +81,8 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF512131F),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) }
+        containerColor = Color(0xF8101219),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.28f)) }
     ) {
         Column(
             modifier = Modifier
@@ -96,61 +98,147 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
-                        contentDescription = null,
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = "Cast & Connect",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF22D3EE).copy(alpha = 0.25f), Color(0xFF38BDF8).copy(alpha = 0.12f))
+                                )
+                            )
+                            .border(1.dp, Color(0xFF22D3EE).copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                            contentDescription = null,
+                            tint = Color(0xFF22D3EE),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Connect to a device",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isCastConnected) "Casting to ${connectedCastDevice ?: "Chromecast"}" else "Cast, Bluetooth & local outputs",
+                            color = Color(0xFF9EA4B8),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = { refreshTrigger++ },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Scan devices",
-                            tint = Color(0xFFAEB4C8),
-                            modifier = Modifier.size(19.dp)
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(
-                color = Color.White.copy(alpha = 0.08f),
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Active Playback Target Hero Card
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = if (isCastConnected) Color(0xFF102430) else Color(0xFF171A24),
+                border = BorderStroke(
+                    1.dp,
+                    if (isCastConnected) Color(0xFF22D3EE).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.12f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22D3EE).copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Smartphone,
+                            contentDescription = null,
+                            tint = Color(0xFF22D3EE),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isCastConnected) (connectedCastDevice ?: "Chromecast Device") else activeRouteName.ifBlank { "This Device" },
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (isCastConnected) "Active Google Cast output" else "Listening on this output",
+                            color = Color(0xFF22D3EE),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color(0xFF22D3EE).copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "ACTIVE",
+                            color = Color(0xFF22D3EE),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Google Cast SDK Native MediaRouteButton Picker Card
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = if (isCastConnected) Color(0xFF1A293B) else Color(0xFF1F2335),
-                border = BorderStroke(
-                    1.dp,
-                    if (isCastConnected) Color(0xFF38BDF8).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.14f)
-                ),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.05f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -160,58 +248,65 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF38BDF8).copy(alpha = 0.16f)),
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.08f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                imageVector = Icons.Default.Cast,
                                 contentDescription = null,
-                                tint = Color(0xFF38BDF8),
-                                modifier = Modifier.size(20.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = when {
-                                    isCastConnected -> connectedCastDevice ?: "Chromecast Device"
+                                    isCastConnected -> "Switch Cast Receiver"
                                     castState == CastState.CONNECTING -> "Connecting to Cast..."
-                                    castState == CastState.NOT_CONNECTED -> "Chromecast Devices Ready"
-                                    else -> "Google Cast"
+                                    else -> "Google Cast Devices"
                                 },
                                 color = Color.White,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = when {
                                     !castStatusMessage.isNullOrBlank() -> castStatusMessage!!
-                                    isCastConnected -> "Active Google Cast session"
-                                    !isCastSdkAvailable -> "Google Play Services Cast unavailable on this device"
-                                    castState == CastState.NO_DEVICES_AVAILABLE -> "No Chromecast devices found on your Wi-Fi"
-                                    else -> "Tap the Cast icon on the right to choose a device"
+                                    !isCastSdkAvailable -> "Google Play Services Cast unavailable"
+                                    castState == CastState.NO_DEVICES_AVAILABLE -> "No Chromecast found on Wi-Fi"
+                                    else -> "Tap the Cast icon to pick a TV or speaker"
                                 },
-                                color = if (isCastConnected) Color(0xFF38BDF8) else Color(0xFF9E9EAF),
-                                fontSize = 12.sp
+                                color = Color(0xFF9EA4B8),
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         if (isCastSdkAvailable) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    val themedCtx = ContextThemeWrapper(ctx, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
-                                    MediaRouteButton(themedCtx).apply {
-                                        try {
-                                            CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this)
-                                        } catch (_: Exception) {}
-                                    }
-                                },
-                                modifier = Modifier.size(44.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(2.dp)
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        val themedCtx = ContextThemeWrapper(ctx, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+                                        MediaRouteButton(themedCtx).apply {
+                                            try {
+                                                CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this)
+                                            } catch (_: Exception) {}
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                )
+                            }
                         }
                     }
 
@@ -226,9 +321,9 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                                     onClick = {
                                         CastManager.castTrack(currentTrack!!, PlaybackController.currentTimeSeconds.value)
                                     },
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF38BDF8),
+                                        containerColor = Color(0xFF22D3EE),
                                         contentColor = Color.Black
                                     ),
                                     modifier = Modifier.weight(1f)
@@ -238,8 +333,8 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                             }
                             OutlinedButton(
                                 onClick = { CastManager.disconnect() },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.55f)),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -252,66 +347,9 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Current Local Output Card
             Text(
-                text = "LOCAL AUDIO OUTPUT",
-                color = Color(0xFF9E9EAF),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF181A27),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Smartphone,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeRouteName.ifBlank { "This device" },
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isCastConnected) "Local output paused/standby" else "Currently playing on this output",
-                            color = Color(0xFF8E90A2),
-                            fontSize = 12.sp
-                        )
-                    }
-                    if (!isCastConnected) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Active",
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            Text(
-                text = "BLUETOOTH & WIRELESS ROUTES",
-                color = Color(0xFF9E9EAF),
+                text = "NEARBY WIRELESS & AUDIO ROUTES",
+                color = Color(0xFF8F96AB),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -320,52 +358,61 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
 
             if (externalDevices.isEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = Color.White.copy(alpha = 0.04f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Speaker,
-                            contentDescription = null,
-                            tint = Color(0xFF8E90A2),
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "No Bluetooth or wired devices connected",
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Pair a speaker or select a Chromecast device above.",
-                            color = Color(0xFF8E90A2),
-                            fontSize = 12.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.07f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Speaker,
+                                contentDescription = null,
+                                tint = Color(0xFF9EA4B8),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "No external speakers connected",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Pair Bluetooth headphones or pick Chromecast above.",
+                                color = Color(0xFF8F96AB),
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 200.dp),
+                        .heightIn(max = 190.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(externalDevices, key = { it.id }) { dev ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (dev.isActive) Color(0xFF21283B) else Color.White.copy(alpha = 0.05f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (dev.isActive) Color(0xFF102430) else Color.White.copy(alpha = 0.05f),
                             border = BorderStroke(
                                 1.dp,
-                                if (dev.isActive) Color(0xFF38BDF8).copy(alpha = 0.6f)
+                                if (dev.isActive) Color(0xFF22D3EE).copy(alpha = 0.55f)
                                 else Color.White.copy(alpha = 0.08f)
                             ),
                             modifier = Modifier
@@ -392,12 +439,20 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = dev.icon,
-                                    contentDescription = null,
-                                    tint = if (dev.isActive) Color(0xFF38BDF8) else Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(if (dev.isActive) Color(0xFF22D3EE).copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = dev.icon,
+                                        contentDescription = null,
+                                        tint = if (dev.isActive) Color(0xFF22D3EE) else Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -410,15 +465,15 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                                     )
                                     Text(
                                         text = dev.subtitle,
-                                        color = Color(0xFF8E90A2),
-                                        fontSize = 12.sp
+                                        color = Color(0xFF9EA4B8),
+                                        fontSize = 11.5.sp
                                     )
                                 }
                                 if (dev.isActive) {
                                     Icon(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Connected",
-                                        tint = Color(0xFF38BDF8),
+                                        tint = Color(0xFF22D3EE),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -436,8 +491,8 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
             ) {
                 OutlinedButton(
                     onClick = { openCastSettings(context) },
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -446,9 +501,9 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
 
                 Button(
                     onClick = { openSystemOutputSettings(context) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF38BDF8),
+                        containerColor = Color(0xFF22D3EE),
                         contentColor = Color.Black
                     ),
                     modifier = Modifier.weight(1f)

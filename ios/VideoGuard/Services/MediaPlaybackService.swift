@@ -282,8 +282,16 @@ class MediaPlaybackService: ObservableObject {
                 }
             }
 
-            // Guarantee previous audio source is 100% stopped and released before new track starts
-            self.stopAllAudioSources()
+            let isDownloaded = UserDataRepository.shared.isDownloaded(id: track.id)
+
+            // Trigger playback immediately before bookkeeping so online->online switches start with 0ms tear-down lag
+            if isDownloaded {
+                self.stopAllAudioSources()
+            } else {
+                self.stopOfflinePlayback()
+                self.sendCommand("loadVideo('\(track.id)')")
+                self.sendCommand("setPlaybackState(true)")
+            }
 
             self.lastTrackChangeTime = Date()
             self.pendingSeekTarget = nil
@@ -302,8 +310,6 @@ class MediaPlaybackService: ObservableObject {
 
             UserDataRepository.shared.addToHistory(track)
             UserTasteProfile.shared.recordTrackStarted(track)
-
-            let isDownloaded = UserDataRepository.shared.isDownloaded(id: track.id)
 
             if !isDownloaded {
                 if !queue.isEmpty {
@@ -341,10 +347,6 @@ class MediaPlaybackService: ObservableObject {
 
             if isDownloaded {
                 self.startOfflinePlayback(for: track)
-            } else {
-                self.stopOfflinePlayback()
-                self.sendCommand("loadVideo('\(track.id)')")
-                self.sendCommand("setPlaybackState(true)")
             }
             self.updateNowPlayingInfo(force: true)
             ListenTogetherEngine.shared.onHostTrackChanged(track)

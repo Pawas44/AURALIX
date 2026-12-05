@@ -494,13 +494,8 @@ object PlaybackController {
      * Immediately stops, pauses, and releases both online WebView audio and offline MediaPlayer
      * ensuring that under no circumstances can two audio sources play simultaneously.
      */
-    fun stopAllAudioSources() {
+    private fun stopOfflineAudioOnly() {
         synchronized(audioEngineLock) {
-            // 1. Immediately stop and silence online WebView audio & any DOM video elements
-            sendCommand("stopVideo()")
-            sendCommand("setPlaybackState(false)")
-
-            // 2. Immediately stop, reset and release offline MediaPlayer
             try {
                 offlineTickerJob?.cancel()
                 offlineTickerJob = null
@@ -519,6 +514,17 @@ object PlaybackController {
                 offlineFileInputStream = null
                 isOfflineModeActive = false
             }
+        }
+    }
+
+    fun stopAllAudioSources() {
+        synchronized(audioEngineLock) {
+            // 1. Immediately stop and silence online WebView audio & any DOM video elements
+            sendCommand("stopVideo()")
+            sendCommand("setPlaybackState(false)")
+
+            // 2. Immediately stop, reset and release offline MediaPlayer
+            stopOfflineAudioOnly()
         }
     }
 
@@ -611,8 +617,11 @@ object PlaybackController {
         }
 
         synchronized(audioEngineLock) {
-            // Guarantee previous audio source is 100% stopped and released before new playback starts
-            stopAllAudioSources()
+            val hasGhost = appContext?.let { com.videoguard.app.data.GhostCacheEngine.getCachedFile(it, track.id) != null } ?: false
+            val isDownloaded = isOffline || com.videoguard.app.data.UserDataRepository.isDownloaded(track.id) || hasGhost
+
+            // Release any prior offline MediaPlayer without tearing down the WebView iframe on online->online transitions
+            stopOfflineAudioOnly()
 
             lastTrackChangeTimeMs = System.currentTimeMillis()
             pendingSeekTarget = null
@@ -627,20 +636,22 @@ object PlaybackController {
             lastServiceSyncedPositionSec = 0f
             lastServiceSyncedDurationSec = initialDurationSec
 
-            markTrackPlayed(track.id)
-
-            // Automatically record to User History
-            com.videoguard.app.data.UserDataRepository.addToHistory(track)
-            com.videoguard.app.recommendation.ListeningHistoryManager.onTrackStarted(track, initialDurationSec)
-            appContext?.let { ctx ->
-                com.videoguard.app.data.GhostCacheEngine.onTrackPlayed(ctx, track)
+            // Trigger WebView or offline audio FIRST for instant playback startup
+            if (isDownloaded) {
+                requestAudioFocus()
+                startOfflinePlayback(track, initialDurationSec)
+            } else {
+                isOfflineModeActive = false
+                sendCommand("loadVideo('${track.id}')")
+                sendCommand("setPlaybackState(true)")
+                requestAudioFocus()
             }
+
+            markTrackPlayed(track.id)
 
             if (queue.isNotEmpty()) {
                 isQueueClearedByUser = false
                 if (!preserveQueueMode) {
-                    // Single-track queues represent standalone song plays (generate personalized taste radio);
-                    // multi-track queues represent explicit Playlists, Albums, or Mixtapes.
                     isPersonalizedRadioMode = queue.size <= 1
                 }
                 if (_isShuffleEnabled.value && queue.size > 1) {
@@ -659,18 +670,18 @@ object PlaybackController {
                 _playbackQueue.value = listOf(track)
             }
 
-            val hasGhost = appContext?.let { com.videoguard.app.data.GhostCacheEngine.getCachedFile(it, track.id) != null } ?: false
-            val isDownloaded = isOffline || com.videoguard.app.data.UserDataRepository.isDownloaded(track.id) || hasGhost
-
-            requestAudioFocus()
             startOrUpdateService()
 
-            if (isDownloaded) {
-                startOfflinePlayback(track, initialDurationSec)
-            } else {
-                com.videoguard.app.audio.EqualizerEngine.bindAudioSession(0)
-                sendCommand("loadVideo('${track.id}')")
-                sendCommand("setPlaybackState(true)")
+            // Defer non-critical bookkeeping & EQ hardware binding off the critical startup path
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                if (!isDownloaded) {
+                    com.videoguard.app.audio.EqualizerEngine.bindAudioSession(0)
+                }
+                com.videoguard.app.data.UserDataRepository.addToHistory(track)
+                com.videoguard.app.recommendation.ListeningHistoryManager.onTrackStarted(track, initialDurationSec)
+                appContext?.let { cacheCtx ->
+                    com.videoguard.app.data.GhostCacheEngine.onTrackPlayed(cacheCtx, track)
+                }
             }
 
             com.videoguard.app.data.ListenTogetherEngine.onHostTrackChanged(track)

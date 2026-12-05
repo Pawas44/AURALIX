@@ -478,10 +478,39 @@ final class AlbumDataRepository {
                 (alb.releaseType.caseInsensitiveCompare("Single") != .orderedSame && alb.trackCount != 1)
         }
 
-        func albumContainsSong(_ tracks: [VideoItem], _ targetKey: String) -> Bool {
-            return tracks.contains(where: { cand in
-                cand.id == track.id || (!targetKey.isEmpty && normalizeKey(cand.title) == targetKey)
+        func artistOverlaps(_ alb: AlbumItem, _ fetchedTracks: [VideoItem]) -> Bool {
+            if primaryArtist.isEmpty { return true }
+            let tokenSet = Set(
+                [rawArtist, primaryArtist]
+                    .joined(separator: " ")
+                    .lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { $0.count >= 2 }
+            )
+            if tokenSet.isEmpty { return true }
+            var pool: [String] = [alb.artist]
+            for ft in fetchedTracks {
+                pool.append(ft.artist)
+                pool.append(ft.channelName)
+            }
+            return pool.contains(where: { cand in
+                let lower = cand.lowercased()
+                return cand.localizedCaseInsensitiveContains(primaryArtist)
+                    || rawArtist.localizedCaseInsensitiveContains(cand)
+                    || tokenSet.contains(where: { lower.contains($0) })
             })
+        }
+
+        func albumContainsSong(_ alb: AlbumItem, _ tracks: [VideoItem], _ targetKey: String) -> Bool {
+            if tracks.contains(where: { $0.id == track.id }) { return true }
+            guard !targetKey.isEmpty else { return false }
+            if let titleMatch = tracks.first(where: { cand in
+                let ck = normalizeKey(cand.title)
+                return ck == targetKey || (ck.count >= 5 && targetKey.count >= 5 && (ck.contains(targetKey) || targetKey.contains(ck)))
+            }) {
+                return artistOverlaps(alb, [titleMatch])
+            }
+            return false
         }
 
         let targetTitleKey = normalizeKey(cleanTitle)
@@ -503,16 +532,13 @@ final class AlbumDataRepository {
 
         if track.id.count == 11, let innerTubeAlbum = await YouTubeSyncEngine.shared.resolveTrackAlbumFromInnerTube(videoId: track.id) {
             var enriched = innerTubeAlbum
-            if enriched.tracks.isEmpty {
-                var t = track
-                t.album = innerTubeAlbum.title
-                enriched.tracks = [t]
+            if !enriched.tracks.isEmpty && albumContainsSong(enriched, enriched.tracks, targetTitleKey) {
+                enriched.trackCount = enriched.tracks.count
+                if isMultiTrackAlbum(enriched) {
+                    return enriched
+                }
+                fallbackSingle = enriched
             }
-            enriched.trackCount = enriched.tracks.count
-            if isMultiTrackAlbum(enriched) {
-                return enriched
-            }
-            fallbackSingle = enriched
         }
 
         if hasNamedAlbum {
@@ -523,10 +549,12 @@ final class AlbumDataRepository {
                  (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist)))
             }), (isMultiTrackAlbum(localByName) || !localByName.id.hasPrefix("user_album_")) {
                 let tracks = localByName.tracks.isEmpty ? await getOrFetchAlbumTracks(album: localByName) : localByName.tracks
-                var enriched = localByName
-                enriched.tracks = tracks
-                enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
-                return enriched
+                if tracks.isEmpty || albumContainsSong(localByName, tracks, targetTitleKey) {
+                    var enriched = localByName
+                    enriched.tracks = tracks
+                    enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
+                    return enriched
+                }
             }
 
             let namedQuery = [rawAlbum, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
@@ -538,17 +566,17 @@ final class AlbumDataRepository {
             if let matched = remoteNamed.first(where: {
                 normalizeKey($0.title) == albumKey &&
                 (primaryArtist.isEmpty || $0.artist.localizedCaseInsensitiveContains(primaryArtist) || rawArtist.localizedCaseInsensitiveContains($0.artist))
-            }) ?? remoteNamed.first(where: {
-                $0.title.localizedCaseInsensitiveContains(rawAlbum) || rawAlbum.localizedCaseInsensitiveContains($0.title)
             }) {
                 let tracks = await getOrFetchAlbumTracks(album: matched)
-                var enriched = matched
-                enriched.tracks = tracks.isEmpty ? [track] : tracks
-                if tracks.count > 0 { enriched.trackCount = tracks.count }
-                if isMultiTrackAlbum(enriched) {
-                    return enriched
+                if !tracks.isEmpty && albumContainsSong(matched, tracks, targetTitleKey) {
+                    var enriched = matched
+                    enriched.tracks = tracks
+                    enriched.trackCount = tracks.count
+                    if isMultiTrackAlbum(enriched) {
+                        return enriched
+                    }
+                    if fallbackSingle == nil { fallbackSingle = enriched }
                 }
-                if fallbackSingle == nil { fallbackSingle = enriched }
             }
         }
 
@@ -557,12 +585,11 @@ final class AlbumDataRepository {
             let songAlbumIds = await YouTubeSyncEngine.shared.searchSongAlbumBrowseIds(query: query)
             for bid in songAlbumIds.prefix(4) {
                 if let rel = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: bid) {
-                    if isMultiTrackAlbum(rel) && albumContainsSong(rel.tracks, targetTitleKey) {
+                    guard albumContainsSong(rel, rel.tracks, targetTitleKey) else { continue }
+                    if isMultiTrackAlbum(rel) {
                         return rel
                     }
-                    if fallbackSingle == nil && albumContainsSong(rel.tracks, targetTitleKey) {
-                        fallbackSingle = rel
-                    }
+                    if fallbackSingle == nil { fallbackSingle = rel }
                 }
             }
 
@@ -574,10 +601,11 @@ final class AlbumDataRepository {
 
             for cand in candidates.prefix(5) {
                 let tracks = await getOrFetchAlbumTracks(album: cand)
-                let containsTrack = albumContainsSong(tracks, targetTitleKey)
+                let containsTrack = !tracks.isEmpty && albumContainsSong(cand, tracks, targetTitleKey)
                 let isExplicitSingle = cand.releaseType.caseInsensitiveCompare("Single") == .orderedSame &&
                     !targetTitleKey.isEmpty &&
-                    normalizeKey(cand.title) == targetTitleKey
+                    normalizeKey(cand.title) == targetTitleKey &&
+                    artistOverlaps(cand, tracks)
 
                 if containsTrack || isExplicitSingle {
                     var enriched = cand

@@ -1114,12 +1114,13 @@ object YouTubeSyncEngine {
                 return null
             }
 
-            // 1. Prefer the currently selected panel item so Up Next items do not shadow the active song
+            // Only accept MPREb_ from the active track's own panel item (matching videoId or selected=true)
+            // so Up Next / Related tracks never hijack the album lookup
             fun findSelectedPanelBrowseId(node: Any?): String? {
                 when (node) {
                     is JSONObject -> {
                         val panel = node.optJSONObject("playlistPanelVideoRenderer")
-                        if (panel != null && panel.optBoolean("selected", false)) {
+                        if (panel != null && (panel.optString("videoId") == videoId || panel.optBoolean("selected", false))) {
                             findMprebInNode(panel)?.let { return it }
                         }
                         val keys = node.keys()
@@ -1136,7 +1137,7 @@ object YouTubeSyncEngine {
                 return null
             }
 
-            detectedBrowseId = findSelectedPanelBrowseId(resp) ?: findMprebInNode(resp).orEmpty()
+            detectedBrowseId = findSelectedPanelBrowseId(resp).orEmpty()
             if (detectedBrowseId.isNotBlank()) {
                 return@withContext fetchAlbumRelease(detectedBrowseId)
             }

@@ -332,11 +332,9 @@ struct YouTubeVideoPlayer: UIViewRepresentable {
               if (window.ytPlayer && typeof window.ytPlayer.loadVideoById === 'function') {
                 try {
                   window.ytPlayer.loadVideoById({ 'videoId': id, 'startSeconds': 0 });
-                  window.ytPlayer.playVideo();
                 } catch(e) {
                   try {
                     window.ytPlayer.loadVideoById(id, 0);
-                    window.ytPlayer.playVideo();
                   } catch(e2) {}
                 }
               } else {
