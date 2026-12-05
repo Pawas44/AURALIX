@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -160,6 +161,9 @@ object SpotifyConnectEngine {
         cachedAccessToken = null
         tokenExpiresAtMs = 0L
         _isConnected.value = true
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            com.videoguard.app.recommendation.RecommendationEngine.refreshHomeFeed(forceRefresh = true)
+        }
     }
 
     fun saveAccessToken(token: String, displayName: String = "Spotify User") {
@@ -192,6 +196,9 @@ object SpotifyConnectEngine {
         _userDisplayName.value = null
         _userPlaylists.value = emptyList()
         _spotifyTasteTracks.value = emptyList()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            com.videoguard.app.recommendation.RecommendationEngine.refreshHomeFeed(forceRefresh = true)
+        }
 
         if (clearCookies) {
             try {

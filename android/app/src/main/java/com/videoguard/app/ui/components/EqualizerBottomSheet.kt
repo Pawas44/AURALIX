@@ -56,6 +56,8 @@ fun EqualizerBottomSheet(
     val bandLevels by EqualizerEngine.bandLevels.collectAsState()
     val bassBoost by EqualizerEngine.bassBoostPercent.collectAsState()
     val virtualizer by EqualizerEngine.virtualizerPercent.collectAsState()
+    val reverbPreset by EqualizerEngine.reverbPreset.collectAsState()
+    val reverbLevel by EqualizerEngine.reverbLevelPercent.collectAsState()
     val view = LocalView.current
 
     ModalBottomSheet(
@@ -449,6 +451,87 @@ fun EqualizerBottomSheet(
                         ),
                         modifier = Modifier.fillMaxWidth().height(36.dp)
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Studio Reverb Environment Presets + Mix Level
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.SurroundSound, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Reverb Acoustics", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(
+                            text = if (reverbPreset == "None") "Off" else "$reverbPreset • $reverbLevel%",
+                            color = if (isEnabled && reverbPreset != "None") Color(0xFF34D399) else Color(0xFF888899),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        EqualizerEngine.REVERB_PRESETS.keys.forEach { presetName ->
+                            val isSelected = reverbPreset == presetName
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    EqualizerEngine.setReverbPreset(presetName)
+                                },
+                                enabled = isEnabled,
+                                label = {
+                                    Text(
+                                        text = presetName,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = Color(0xFF10B981).copy(alpha = 0.28f),
+                                    selectedLabelColor = Color(0xFF6EE7B7),
+                                    containerColor = Color(0xFF1B1C28),
+                                    labelColor = Color(0xFFAEB4C8)
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = isEnabled,
+                                    selected = isSelected,
+                                    selectedBorderColor = Color(0xFF34D399),
+                                    borderColor = Color.White.copy(alpha = 0.1f)
+                                )
+                            )
+                        }
+                    }
+
+                    if (reverbPreset != "None") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Slider(
+                            value = reverbLevel.toFloat(),
+                            onValueChange = {
+                                if (isEnabled) EqualizerEngine.setReverbLevel(it.roundToInt())
+                            },
+                            valueRange = 0f..100f,
+                            enabled = isEnabled,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF34D399),
+                                activeTrackColor = Color(0xFF10B981),
+                                inactiveTrackColor = Color(0xFF272738)
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(34.dp)
+                        )
+                    }
                 }
             }
         }

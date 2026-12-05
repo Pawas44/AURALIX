@@ -104,6 +104,9 @@ struct MainView: View {
                                 reopenPlayerOnAlbumBack = false
                                 playbackService.playTrack(video, queue: queue)
                                 isPlayerExpanded = true
+                            },
+                            onAlbumClick: { albumPlaylist in
+                                activePlaylist = albumPlaylist
                             }
                         )
                     } else if let chVid = activeChannelVideo {

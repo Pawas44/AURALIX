@@ -75,6 +75,9 @@ class AccountRepository: ObservableObject {
             if let data = try? JSONEncoder().encode(account) {
                 UserDefaults.standard.set(data, forKey: self.keyAccount)
             }
+            Task {
+                await RecommendationEngine.shared.refreshHomeFeed(forceRefresh: true)
+            }
         }
     }
 
@@ -94,6 +97,9 @@ class AccountRepository: ObservableObject {
                 for cookie in cookies {
                     HTTPCookieStorage.shared.deleteCookie(cookie)
                 }
+            }
+            Task {
+                await RecommendationEngine.shared.refreshHomeFeed(forceRefresh: true)
             }
         }
     }

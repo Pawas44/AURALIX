@@ -170,6 +170,12 @@ struct YouTubeMusicHomeView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 4)
                                 }
+                                .songContextMenu(
+                                    track: track,
+                                    queue: madeForYouList,
+                                    onPlay: onTrackSelected,
+                                    onAlbumClick: onPlaylistClick
+                                )
                             }
                         }
                     }
@@ -343,6 +349,12 @@ struct YouTubeMusicHomeView: View {
                                                     .frame(width: 130, alignment: .leading)
                                             }
                                         }
+                                        .songContextMenu(
+                                            track: track,
+                                            queue: because.tracks,
+                                            onPlay: onTrackSelected,
+                                            onAlbumClick: onPlaylistClick
+                                        )
                                     }
                                 }
                                 .padding(.horizontal, 14)
@@ -384,6 +396,12 @@ struct YouTubeMusicHomeView: View {
                                                 .frame(width: 130, alignment: .leading)
                                         }
                                     }
+                                    .songContextMenu(
+                                        track: track,
+                                        queue: listenAgain,
+                                        onPlay: onTrackSelected,
+                                        onAlbumClick: onPlaylistClick
+                                    )
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -431,6 +449,12 @@ struct YouTubeMusicHomeView: View {
                                                     .frame(width: 130, alignment: .leading)
                                             }
                                         }
+                                        .songContextMenu(
+                                            track: track,
+                                            queue: smartFeed.hiddenGems,
+                                            onPlay: onTrackSelected,
+                                            onAlbumClick: onPlaylistClick
+                                        )
                                     }
                                 }
                                 .padding(.horizontal, 14)
@@ -479,6 +503,12 @@ struct YouTubeMusicHomeView: View {
                                     .padding(.horizontal, 14)
                                     .padding(.vertical, 4)
                                 }
+                                .songContextMenu(
+                                    track: track,
+                                    queue: syncEngine.musicFeed.trendingCharts,
+                                    onPlay: onTrackSelected,
+                                    onAlbumClick: onPlaylistClick
+                                )
                             }
                         }
                     }

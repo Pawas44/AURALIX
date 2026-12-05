@@ -674,6 +674,9 @@ object PlaybackController {
             }
 
             com.videoguard.app.data.ListenTogetherEngine.onHostTrackChanged(track)
+            if (com.videoguard.app.cast.CastManager.isConnected.value) {
+                com.videoguard.app.cast.CastManager.castTrack(track, 0f)
+            }
 
             // Proactively check and replenish queue
             replenishQueueIfNeeded(track)
@@ -770,6 +773,7 @@ object PlaybackController {
                         val mp = android.media.MediaPlayer()
                         offlineMediaPlayer = mp
                         com.videoguard.app.audio.EqualizerEngine.bindAudioSession(mp.audioSessionId)
+                        com.videoguard.app.audio.EqualizerEngine.attachAuxReverb(mp)
                         mp.setAudioAttributes(
                             android.media.AudioAttributes.Builder()
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -880,6 +884,7 @@ object PlaybackController {
     fun stopOfflinePlayback() {
         synchronized(audioEngineLock) {
             isOfflineModeActive = false
+            com.videoguard.app.audio.EqualizerEngine.attachAuxReverb(null)
             com.videoguard.app.audio.EqualizerEngine.bindAudioSession(0)
             offlineTickerJob?.cancel()
             offlineTickerJob = null
@@ -994,6 +999,53 @@ object PlaybackController {
         unShuffledQueue = emptyList()
     }
 
+    /**
+     * Inserts [track] immediately after the currently playing track (or starts playing if idle).
+     */
+    fun playNext(track: VideoItem) {
+        isQueueClearedByUser = false
+        val current = _currentTrack.value
+        if (current == null || _playbackQueue.value.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val queue = _playbackQueue.value.toMutableList()
+        val curIdx = queue.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+        // Remove any upcoming duplicate before inserting at curIdx + 1
+        for (i in queue.lastIndex downTo curIdx + 1) {
+            if (queue[i].id == track.id) queue.removeAt(i)
+        }
+        val insertIdx = (curIdx + 1).coerceIn(0, queue.size)
+        queue.add(insertIdx, track)
+        _playbackQueue.value = queue
+    }
+
+    /**
+     * Appends [track] to the end of the playback queue (or starts playback if idle).
+     */
+    fun addToQueue(track: VideoItem) {
+        isQueueClearedByUser = false
+        val current = _currentTrack.value
+        if (current == null || _playbackQueue.value.isEmpty()) {
+            playTrack(track, listOf(track))
+            return
+        }
+        val queue = _playbackQueue.value.toMutableList()
+        if (queue.none { it.id == track.id }) {
+            queue.add(track)
+            _playbackQueue.value = queue
+        }
+    }
+
+    /**
+     * Starts playing [seedTrack] with a fresh personalized similar-music radio queue.
+     */
+    fun playSimilarMusic(seedTrack: VideoItem) {
+        isQueueClearedByUser = false
+        isPersonalizedRadioMode = true
+        playTrack(seedTrack, listOf(seedTrack))
+    }
+
     fun setPlayingState(playing: Boolean) {
         if (isOfflineModeActive) return // Suppress WebView state interference during offline playback!
         if (!playing && System.currentTimeMillis() - lastTrackChangeTimeMs < 2500L) {
@@ -1024,6 +1076,7 @@ object PlaybackController {
         }
         startOrUpdateService()
         com.videoguard.app.data.ListenTogetherEngine.onHostPlayStateChanged(true, (_currentTimeSeconds.value * 1000).toLong())
+        com.videoguard.app.cast.CastManager.toggleRemotePlayPause(true)
     }
 
     fun pause(fromUser: Boolean = true) {
@@ -1049,6 +1102,7 @@ object PlaybackController {
         sendCommand("setPlaybackState(false)")
         startOrUpdateService()
         com.videoguard.app.data.ListenTogetherEngine.onHostPlayStateChanged(false, (_currentTimeSeconds.value * 1000).toLong())
+        com.videoguard.app.cast.CastManager.toggleRemotePlayPause(false)
     }
 
     fun togglePlayPause() {
@@ -1110,6 +1164,7 @@ object PlaybackController {
         }
         syncServiceProgress(force = true)
         com.videoguard.app.data.ListenTogetherEngine.onHostSeek((target * 1000).toLong())
+        com.videoguard.app.cast.CastManager.seekRemote(target)
     }
 
     fun seekBy(seconds: Int) {
@@ -1130,6 +1185,7 @@ object PlaybackController {
             sendCommand("seekBy($seconds)")
         }
         syncServiceProgress(force = true)
+        com.videoguard.app.cast.CastManager.seekRemote(newTime)
     }
 
     private val sessionBlockedIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -1233,7 +1289,14 @@ object PlaybackController {
                 val userHistory = com.videoguard.app.data.UserDataRepository.history.value
                 val userPlaylists = com.videoguard.app.data.UserDataRepository.playlists.value
                 val likedTracks = userPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
-                val spotifyTaste = com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
+                val isSpotifyConnected = com.videoguard.app.data.SpotifyConnectEngine.isConnected.value
+                val isGoogleSignedIn = com.videoguard.app.data.AccountRepository.isSignedIn ||
+                    com.videoguard.app.data.YouTubeSyncEngine.hasAuthCookies()
+                val spotifyTaste = if (isSpotifyConnected) {
+                    com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
+                } else {
+                    emptyList()
+                }
                 val topUserArtists = profile.getTopArtists(limit = 3).map { it.artistName }.filter { it.isNotBlank() && !profile.isArtistHidden(it) }
                 val topUserGenres = profile.getTopGenres(limit = 2).map { it.genre }.filter { it.isNotBlank() }
 
@@ -1282,23 +1345,31 @@ object PlaybackController {
                         }
                         rawCandidates.addAll(radio)
 
-                        // Also blend personalized home recommendations + Spotify taste + liked songs
+                        // Blend personalized home recommendations respecting connected Google / Spotify accounts
                         try {
                             val feed = com.videoguard.app.recommendation.RecommendationEngine.feedState.value
                             val syncFeed = com.videoguard.app.data.YouTubeSyncEngine.musicFeed.value
-                            val personalizedPool = (
+                            val ytPool = if (isGoogleSignedIn || !isSpotifyConnected) {
                                 feed.recommendedForYou +
-                                feed.madeForYou +
-                                feed.discoverWeekly +
-                                feed.trendingInFavouriteGenres +
-                                feed.hiddenGems +
-                                (feed.becauseYouListenedTo?.second ?: emptyList()) +
-                                feed.dailyMixes.flatMap { it.tracks } +
-                                spotifyTaste +
-                                syncFeed.quickPicks +
-                                syncFeed.listenAgain
-                            )
-                            rawCandidates.addAll(personalizedPool)
+                                    feed.madeForYou +
+                                    feed.discoverWeekly +
+                                    feed.trendingInFavouriteGenres +
+                                    feed.hiddenGems +
+                                    (feed.becauseYouListenedTo?.second ?: emptyList()) +
+                                    feed.dailyMixes.flatMap { it.tracks } +
+                                    syncFeed.quickPicks +
+                                    syncFeed.listenAgain
+                            } else {
+                                emptyList()
+                            }
+                            if (isSpotifyConnected && isGoogleSignedIn) {
+                                rawCandidates.addAll(com.videoguard.app.recommendation.RecommendationEngine.mixTracks(ytPool, spotifyTaste))
+                            } else if (isSpotifyConnected) {
+                                rawCandidates.addAll(spotifyTaste)
+                                rawCandidates.addAll(ytPool)
+                            } else {
+                                rawCandidates.addAll(ytPool)
+                            }
                         } catch (e: Exception) {}
 
                         rawCandidates.addAll(tasteSearchJob.await())

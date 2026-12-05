@@ -4,7 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,7 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     companion object {
         val incomingSharedPlaylist = kotlinx.coroutines.flow.MutableStateFlow<com.videoguard.app.model.UserPlaylist?>(null)
@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
         }
 
         PlaybackController.init(this)
+        com.videoguard.app.cast.CastManager.init(this)
         com.videoguard.app.data.AlbumArtworkResolver.init(this)
         com.videoguard.app.data.AuthManager.init(this)
         com.videoguard.app.data.GoogleDriveBackupEngine.init(this)

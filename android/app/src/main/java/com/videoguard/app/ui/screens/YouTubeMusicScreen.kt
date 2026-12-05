@@ -1,10 +1,14 @@
 package com.videoguard.app.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -66,8 +70,11 @@ fun YouTubeMusicScreen(
     val isSpotifyConnected by SpotifyConnectEngine.isConnected.collectAsState()
     val spotifyUserName by SpotifyConnectEngine.userDisplayName.collectAsState()
     val spotifyTasteTracks by SpotifyConnectEngine.spotifyTasteTracks.collectAsState()
+    val currentAccount by com.videoguard.app.data.AccountRepository.currentAccount.collectAsState()
+    val haptics = LocalHapticFeedback.current
 
     var selectedTrackForOptions by remember { mutableStateOf<VideoItem?>(null) }
+    var longPressedTrack by remember { mutableStateOf<Pair<VideoItem, List<VideoItem>>?>(null) }
     var selectedVideoForPlaylist by remember { mutableStateOf<VideoItem?>(null) }
     var explanationTrack by remember { mutableStateOf<VideoItem?>(null) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -87,14 +94,14 @@ fun YouTubeMusicScreen(
         isRefreshing = false
     }
 
-    // Initial load and updates on user history or Spotify connection
-    LaunchedEffect(userHistory.size, userPlaylists.size, isSpotifyConnected) {
+    // Initial load and updates on user history or Google/Spotify connection
+    LaunchedEffect(userHistory.size, userPlaylists.size, isSpotifyConnected, currentAccount?.id) {
         if (isSpotifyConnected && spotifyTasteTracks.isEmpty()) {
             coroutineScope.launch { SpotifyConnectEngine.syncAll() }
         }
         if (selectedMood.isBlank()) {
             YouTubeSyncEngine.fetchMusicHomeFeed(null)
-            RecommendationEngine.refreshHomeFeed(null)
+            RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
         }
     }
 
@@ -246,7 +253,11 @@ fun YouTubeMusicScreen(
         items(madeForYouList.take(6), key = { "mfy_${it.id}" }) { track ->
             SmartTrackRow(
                 track = track,
-                onClick = { onTrackSelected(track, listOf(track)) },
+                onClick = { onTrackSelected(track, madeForYouList) },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    longPressedTrack = track to madeForYouList
+                },
                 onMoreClick = { selectedTrackForOptions = track }
             )
         }
@@ -302,7 +313,11 @@ fun YouTubeMusicScreen(
                         items(spotifyTasteTracks.take(20), key = { "sp_taste_${it.id}" }) { track ->
                             SpotifyTasteCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, listOf(track)) }
+                                onClick = { onTrackSelected(track, listOf(track)) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    longPressedTrack = track to spotifyTasteTracks
+                                }
                             )
                         }
                     }
@@ -458,7 +473,11 @@ fun YouTubeMusicScreen(
                         items(tracks, key = { "because_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, listOf(track)) }
+                                onClick = { onTrackSelected(track, listOf(track)) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    longPressedTrack = track to tracks
+                                }
                             )
                         }
                     }
@@ -486,7 +505,11 @@ fun YouTubeMusicScreen(
                     items(smartFeed.continueListening, key = { "cont_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, listOf(track)) }
+                            onClick = { onTrackSelected(track, listOf(track)) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressedTrack = track to smartFeed.continueListening
+                            }
                         )
                     }
                 }
@@ -520,7 +543,11 @@ fun YouTubeMusicScreen(
                     items(smartFeed.yourMostPlayed, key = { "repeat_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, listOf(track)) }
+                            onClick = { onTrackSelected(track, listOf(track)) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressedTrack = track to smartFeed.yourMostPlayed
+                            }
                         )
                     }
                 }
@@ -555,7 +582,11 @@ fun YouTubeMusicScreen(
                         items(genreTracks, key = { "genre_${genre}_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
-                                onClick = { onTrackSelected(track, listOf(track)) }
+                                onClick = { onTrackSelected(track, listOf(track)) },
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    longPressedTrack = track to genreTracks
+                                }
                             )
                         }
                     }
@@ -590,7 +621,11 @@ fun YouTubeMusicScreen(
                     items(smartFeed.hiddenGems, key = { "gem_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
-                            onClick = { onTrackSelected(track, listOf(track)) }
+                            onClick = { onTrackSelected(track, listOf(track)) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressedTrack = track to smartFeed.hiddenGems
+                            }
                         )
                     }
                 }
@@ -618,7 +653,11 @@ fun YouTubeMusicScreen(
                     items(recommendedList, key = { "video_${it.id}" }) { track ->
                         VideoMusicCard(
                             track = track,
-                            onClick = { onTrackSelected(track, listOf(track)) }
+                            onClick = { onTrackSelected(track, listOf(track)) },
+                            onLongClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                longPressedTrack = track to recommendedList
+                            }
                         )
                     }
                 }
@@ -651,6 +690,10 @@ fun YouTubeMusicScreen(
                 SmartTrackRow(
                     track = track,
                     onClick = { onTrackSelected(track, listOf(track)) },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longPressedTrack = track to smartFeed.trendingInFavouriteGenres
+                    },
                     onMoreClick = { selectedTrackForOptions = track }
                 )
             }
@@ -744,6 +787,17 @@ fun YouTubeMusicScreen(
     if (showSettingsSheet) {
         com.videoguard.app.ui.components.PlayerSettingsBottomSheet(
             onDismiss = { showSettingsSheet = false }
+        )
+    }
+
+    longPressedTrack?.let { (track, queue) ->
+        com.videoguard.app.ui.components.SongContextMenuSheet(
+            track = track,
+            contextQueue = queue,
+            onPlay = onTrackSelected,
+            onAlbumClick = onPlaylistClick,
+            onAddToPlaylist = { selectedVideoForPlaylist = it },
+            onDismiss = { longPressedTrack = null }
         )
     }
 }
@@ -901,16 +955,21 @@ private fun DailyMixCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SmartTrackRow(
     track: VideoItem,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onMoreClick: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1074,15 +1133,20 @@ private fun TrackOptionsBottomSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AlbumCard(
     track: VideoItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
             .width(140.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         AsyncImage(
             model = track.thumbnailUrl,
@@ -1111,15 +1175,20 @@ private fun AlbumCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VideoMusicCard(
     track: VideoItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
             .width(220.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Box(
             modifier = Modifier
@@ -1258,15 +1327,20 @@ private fun HomeAlbumCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SpotifyTasteCard(
     track: VideoItem,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {}
 ) {
     Column(
         modifier = Modifier
             .width(130.dp)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Box(
             modifier = Modifier

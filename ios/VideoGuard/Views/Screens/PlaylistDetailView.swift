@@ -6,6 +6,7 @@ struct PlaylistDetailView: View {
     let appMode: AppMode
     let onBack: () -> Void
     let onVideoSelected: (VideoItem, [VideoItem]) -> Void
+    var onAlbumClick: ((UserPlaylist) -> Void)? = nil
 
     @ObservedObject var userData = UserDataRepository.shared
     @State private var currentVideos: [VideoItem] = []
@@ -297,6 +298,12 @@ struct PlaylistDetailView: View {
                             }
                             .padding(.horizontal, 14)
                         }
+                        .songContextMenu(
+                            track: vid,
+                            queue: currentVideos,
+                            onPlay: onVideoSelected,
+                            onAlbumClick: onAlbumClick
+                        )
                     }
                 }
                 .padding(.bottom, 80)

@@ -363,6 +363,12 @@ final class AlbumDataRepository {
     func getOrFetchAlbumTracks(album: AlbumItem) async -> [VideoItem] {
         if !album.tracks.isEmpty { return album.tracks }
 
+        if album.id.hasPrefix("MPREb_") || album.id.hasPrefix("OLAK5uy_") {
+            if let release = await YouTubeSyncEngine.shared.fetchAlbumRelease(browseId: album.id),
+               !release.tracks.isEmpty {
+                return release.tracks
+            }
+        }
         if album.id.hasPrefix("OLAK5uy_") || album.id.hasPrefix("MPREb_") || album.id.hasPrefix("PL") || album.id.hasPrefix("VL") {
             let plTracks = await YouTubeSyncEngine.shared.fetchPlaylistVideos(playlistId: album.id)
             if !plTracks.isEmpty {
@@ -451,6 +457,17 @@ final class AlbumDataRepository {
             var enriched = localByTrack
             enriched.tracks = tracks
             enriched.trackCount = enriched.trackCount > 0 ? enriched.trackCount : tracks.count
+            return enriched
+        }
+
+        if track.id.count == 11, let innerTubeAlbum = await YouTubeSyncEngine.shared.resolveTrackAlbumFromInnerTube(videoId: track.id) {
+            var enriched = innerTubeAlbum
+            if enriched.tracks.isEmpty {
+                var t = track
+                t.album = innerTubeAlbum.title
+                enriched.tracks = [t]
+            }
+            enriched.trackCount = enriched.tracks.count
             return enriched
         }
 

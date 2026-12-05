@@ -434,7 +434,7 @@ struct MusicPlayerView: View {
                     .presentationDetents([.height(360)])
             case .equalizer:
                 EqualizerSheetView(onDismiss: { activeSheet = nil })
-                    .presentationDetents([.height(390)])
+                    .presentationDetents([.height(520)])
             case .cast:
                 CastDeviceSheetView(onDismiss: { activeSheet = nil })
                     .presentationDetents([.height(320)])
@@ -1143,40 +1143,78 @@ private struct AudioQualitySheetView: View {
 private struct EqualizerSheetView: View {
     let onDismiss: () -> Void
     @AppStorage("auralix_eq_profile") private var selectedProfile = "Flat (Default)"
+    @AppStorage("auralix_reverb_preset") private var selectedReverb = "None"
     private let profiles = ["Flat (Default)", "Bass Boost", "Vocal Clarity", "Acoustic", "Electronic / Dance", "Rock / Punchy"]
+    private let reverbPresets = ["None", "Small Room", "Medium Room", "Large Room", "Medium Hall", "Large Hall", "Cathedral", "Plate"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Equalizer & Sound Profile")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.white)
-                Spacer()
-                Button("Done", action: onDismiss)
-                    .foregroundColor(Color(hex: 0x38BDF8))
-            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Equalizer & Reverb")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Button("Done", action: onDismiss)
+                        .foregroundColor(Color(hex: 0x38BDF8))
+                }
 
-            Divider().background(Color.white.opacity(0.1))
+                Divider().background(Color.white.opacity(0.1))
 
-            ForEach(profiles, id: \.self) { profile in
-                let isSelected = selectedProfile == profile
-                Button(action: { selectedProfile = profile }) {
-                    HStack {
-                        Text(profile)
-                            .font(.system(size: 15, weight: isSelected ? .bold : .regular))
-                            .foregroundColor(isSelected ? Color(hex: 0xC084FC) : .white)
-                        Spacer()
-                        if isSelected {
-                            Image(systemName: "checkmark")
-                                .foregroundColor(Color(hex: 0xC084FC))
+                Text("SOUND PROFILE")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Color(hex: 0x9E9EAF))
+                    .tracking(0.8)
+
+                ForEach(profiles, id: \.self) { profile in
+                    let isSelected = selectedProfile == profile
+                    Button(action: { selectedProfile = profile }) {
+                        HStack {
+                            Text(profile)
+                                .font(.system(size: 15, weight: isSelected ? .bold : .regular))
+                                .foregroundColor(isSelected ? Color(hex: 0xC084FC) : .white)
+                            Spacer()
+                            if isSelected {
+                                Image(systemName: "checkmark")
+                                    .foregroundColor(Color(hex: 0xC084FC))
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
+                }
+
+                Divider().background(Color.white.opacity(0.1)).padding(.vertical, 4)
+
+                HStack {
+                    Text("REVERB ACOUSTICS")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(Color(hex: 0x9E9EAF))
+                        .tracking(0.8)
+                    Spacer()
+                    Text(selectedReverb)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(selectedReverb == "None" ? Color(hex: 0x8E90A2) : Color(hex: 0x34D399))
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(reverbPresets, id: \.self) { rev in
+                            let isSelected = selectedReverb == rev
+                            Button(action: { selectedReverb = rev }) {
+                                Text(rev)
+                                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
+                                    .foregroundColor(isSelected ? .black : .white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(isSelected ? Color(hex: 0x34D399) : Color.white.opacity(0.09))
+                                    .clipShape(Capsule())
+                            }
                         }
                     }
-                    .padding(.vertical, 9)
                 }
             }
-            Spacer(minLength: 0)
+            .padding(20)
         }
-        .padding(20)
         .background(Color(hex: 0x12131F).ignoresSafeArea())
     }
 }

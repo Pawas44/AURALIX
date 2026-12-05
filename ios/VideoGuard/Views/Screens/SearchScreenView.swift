@@ -277,6 +277,12 @@ struct SearchScreenView: View {
                                                 .cornerRadius(12)
                                                 .padding(.horizontal, 14)
                                             }
+                                            .songContextMenu(
+                                                track: topMatch,
+                                                queue: [topMatch],
+                                                onPlay: onVideoSelected,
+                                                onAlbumClick: onPlaylistClick
+                                            )
                                         }
                                         .padding(.bottom, 6)
                                     }
@@ -398,6 +404,12 @@ struct SearchScreenView: View {
                                                     loadMoreSearchResults()
                                                 }
                                             }
+                                            .songContextMenu(
+                                                track: item,
+                                                queue: songsToDisplay,
+                                                onPlay: onVideoSelected,
+                                                onAlbumClick: onPlaylistClick
+                                            )
                                         }
                                     }
                                 } else {

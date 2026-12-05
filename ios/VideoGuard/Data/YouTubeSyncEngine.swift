@@ -740,7 +740,13 @@ class YouTubeSyncEngine: ObservableObject {
         case "watch_later", "WL", "VLWL": rawId = "WL"
         default: rawId = playlistId.hasPrefix("VL") ? String(playlistId.dropFirst(2)) : playlistId
         }
-        let cleanId = (rawId == "LL" || rawId == "WL") ? "VL\(rawId)" : "VL\(rawId)"
+        let cleanId: String
+        switch rawId {
+        case "LL": cleanId = "VLLL"
+        case "WL": cleanId = "VLWL"
+        default:
+            cleanId = (rawId.hasPrefix("OLAK5uy_") || rawId.hasPrefix("MPREb_")) ? rawId : "VL\(rawId)"
+        }
 
         func performBrowseCall(payload: [String: Any], isMusic: Bool) async -> [String: Any]? {
             if isMusic {
@@ -789,6 +795,143 @@ class YouTubeSyncEngine: ObservableObject {
             if !videos.isEmpty { return videos }
         }
         return []
+    }
+
+    func resolveTrackAlbumFromInnerTube(videoId: String) async -> AlbumItem? {
+        guard videoId.count == 11 else { return nil }
+        let payload: [String: Any] = [
+            "context": buildMusicContext(),
+            "videoId": videoId,
+            "isAudioOnly": true
+        ]
+        guard let resp = await callInnerTubeMusic(endpoint: "next", payload: payload) else { return nil }
+
+        func findAlbumBrowseId(_ node: Any) -> String? {
+            if let dict = node as? [String: Any] {
+                if let be = dict["browseEndpoint"] as? [String: Any],
+                   let bid = be["browseId"] as? String,
+                   bid.hasPrefix("MPREb_") {
+                    return bid
+                }
+                for value in dict.values {
+                    if let found = findAlbumBrowseId(value) { return found }
+                }
+            } else if let arr = node as? [Any] {
+                for item in arr {
+                    if let found = findAlbumBrowseId(item) { return found }
+                }
+            }
+            return nil
+        }
+
+        if let bid = findAlbumBrowseId(resp) {
+            return await fetchAlbumRelease(browseId: bid)
+        }
+        return nil
+    }
+
+    func fetchAlbumRelease(browseId: String) async -> AlbumItem? {
+        guard !browseId.isEmpty else { return nil }
+        let effectiveBrowse = browseId.hasPrefix("OLAK5uy_") ? "VL\(browseId)" : browseId
+        let payload: [String: Any] = [
+            "context": buildMusicContext(),
+            "browseId": effectiveBrowse
+        ]
+        let resp = await callInnerTubeMusic(endpoint: "browse", payload: payload)
+            ?? await callInnerTube(endpoint: "browse", payload: payload)
+        guard let json = resp else { return nil }
+
+        var headerTitle = ""
+        var headerArtist = ""
+        var headerYear = "2024"
+        var headerReleaseType = "Album"
+        var headerCover = ""
+
+        func runsText(_ dict: [String: Any], key: String) -> [String] {
+            guard let runs = (dict[key] as? [String: Any])?["runs"] as? [[String: Any]] else { return [] }
+            return runs.compactMap { ($0["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+
+        func findHeader(_ node: Any) -> Bool {
+            if let dict = node as? [String: Any] {
+                if let renderer = (dict["musicResponsiveHeaderRenderer"] as? [String: Any])
+                    ?? (dict["musicDetailHeaderRenderer"] as? [String: Any]) {
+                    headerTitle = runsText(renderer, key: "title").joined()
+                    let strap = runsText(renderer, key: "straplineTextOne").filter { $0 != "•" && $0 != "," && $0 != "&" }
+                    if !strap.isEmpty {
+                        headerArtist = strap.joined(separator: ", ")
+                    }
+                    let subtitle = runsText(renderer, key: "subtitle")
+                    var fallbackArtists: [String] = []
+                    for part in subtitle {
+                        if part == "•" || part == "," || part == "&" { continue }
+                        if part.caseInsensitiveCompare("Album") == .orderedSame ||
+                           part.caseInsensitiveCompare("EP") == .orderedSame ||
+                           part.caseInsensitiveCompare("Single") == .orderedSame ||
+                           part.caseInsensitiveCompare("Mixtape") == .orderedSame {
+                            headerReleaseType = part
+                        } else if part.count == 4, Int(part) != nil {
+                            headerYear = part
+                        } else if part.count > 1 && !part.localizedCaseInsensitiveContains("song") && !part.localizedCaseInsensitiveContains("track") {
+                            fallbackArtists.append(part)
+                        }
+                    }
+                    if headerArtist.isEmpty && !fallbackArtists.isEmpty {
+                        headerArtist = fallbackArtists.joined(separator: ", ")
+                    }
+                    if let thumbObj = renderer["thumbnail"] as? [String: Any] {
+                        let nested = (thumbObj["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any]
+                            ?? (thumbObj["croppedSquareThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any]
+                            ?? thumbObj
+                        if let thumbs = nested["thumbnails"] as? [[String: Any]],
+                           let raw = thumbs.last?["url"] as? String {
+                            headerCover = AlbumArtworkResolver.shared.cleanUrl(raw)
+                        }
+                    }
+                    return true
+                }
+                for val in dict.values {
+                    if findHeader(val) { return true }
+                }
+            } else if let arr = node as? [Any] {
+                for item in arr {
+                    if findHeader(item) { return true }
+                }
+            }
+            return false
+        }
+        _ = findHeader(json)
+
+        var rawTracks: [VideoItem] = []
+        Self.extractVideosRecursively(json, into: &rawTracks)
+        let tracks: [VideoItem] = Self.distinctVideos(rawTracks).map { trk in
+            var copy = trk
+            let needsCover = copy.thumbnailUrl.isEmpty || copy.thumbnailUrl.contains("hqdefault")
+            if needsCover && !headerCover.isEmpty {
+                copy.thumbnailUrl = headerCover
+            }
+            if !headerTitle.isEmpty {
+                copy.album = headerTitle
+            }
+            if (copy.artist.isEmpty || copy.artist == "YouTube Music") && !headerArtist.isEmpty {
+                copy.artist = headerArtist
+                copy.channelName = headerArtist
+            }
+            return copy
+        }
+
+        guard !headerTitle.isEmpty || !tracks.isEmpty else { return nil }
+        return AlbumItem(
+            id: browseId,
+            title: headerTitle.isEmpty ? "Album" : headerTitle,
+            artist: headerArtist.isEmpty ? (tracks.first?.artist ?? "Unknown Artist") : headerArtist,
+            coverUrl: headerCover.isEmpty ? (tracks.first?.thumbnailUrl ?? "") : headerCover,
+            year: headerYear,
+            trackCount: tracks.count,
+            releaseType: headerReleaseType,
+            tracks: tracks
+        )
     }
 
     func syncProfileDetails() async {

@@ -44,7 +44,26 @@ object RecommendationEngine {
     }
 
     /**
+     * Interleaves primary and secondary track lists evenly so when both Google (YT Music)
+     * and Spotify are connected, recommendations blend both ecosystems smoothly.
+     */
+    fun mixTracks(primary: List<VideoItem>, secondary: List<VideoItem>): List<VideoItem> {
+        if (primary.isEmpty()) return secondary
+        if (secondary.isEmpty()) return primary
+        val out = mutableListOf<VideoItem>()
+        val maxLen = maxOf(primary.size, secondary.size)
+        for (i in 0 until maxLen) {
+            if (i < primary.size) out.add(primary[i])
+            if (i < secondary.size) out.add(secondary[i])
+        }
+        return out
+    }
+
+    /**
      * Re-generates all personalized smart home sections asynchronously.
+     * - Google signed in only: YT Music recommendations only
+     * - Spotify connected only: Spotify recommendations mixed with Spotify playlist/radio seeds
+     * - Both connected: mixes YT Music and Spotify recommendations evenly
      */
     suspend fun refreshHomeFeed(selectedMood: String? = null, forceRefresh: Boolean = false): SmartHomeFeed =
         withContext(Dispatchers.IO) {
@@ -57,17 +76,42 @@ object RecommendationEngine {
             val profile = UserTasteProfile.get()
             val userHistory = UserDataRepository.history.value
             val userPlaylists = UserDataRepository.playlists.value
-            val spotifyTaste = com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
-            val likedPlaylist = userPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
-            val importedPlaylistTracks = userPlaylists.flatMap { it.videos }
+            val isGoogleSignedIn = com.videoguard.app.data.AccountRepository.isSignedIn || YouTubeSyncEngine.hasAuthCookies()
+            val isSpotifyConnected = com.videoguard.app.data.SpotifyConnectEngine.isConnected.value
+
+            val spotifyTaste = if (isSpotifyConnected) {
+                com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
+            } else {
+                emptyList()
+            }
+            val spotifyPlaylistTracks = if (isSpotifyConnected) {
+                userPlaylists.filter { it.id.startsWith("spotify_") || it.iconType == "spotify" }.flatMap { it.videos }
+            } else {
+                emptyList()
+            }
+            val ytOnlyPlaylists = userPlaylists.filter { !it.id.startsWith("spotify_") && it.iconType != "spotify" }
+            val likedPlaylist = ytOnlyPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
+            val ytPlaylistTracks = ytOnlyPlaylists.flatMap { it.videos }
 
             val filterRecentHistory = com.videoguard.app.data.AppSettingsRepository.dontRepeatSuggestions.value
             val recentPlayedIds = if (filterRecentHistory) userHistory.take(40).map { it.id }.toSet() else emptySet()
 
             // 1. Dynamically explore and fetch NEW songs matching user taste from YouTube Music
             val dynamicDiscoveryTracks = mutableListOf<VideoItem>()
-            val topArtists: List<String> = profile.getTopArtists(limit = 4).map { it.artistName }.filter { it.isNotBlank() }
-            val seedTracks = (likedPlaylist + userHistory).filter { it.id.length == 11 }.take(3)
+            val topArtists: List<String> = if (isSpotifyConnected && !isGoogleSignedIn) {
+                (spotifyTaste + spotifyPlaylistTracks)
+                    .mapNotNull { it.artist.split(",").firstOrNull()?.trim()?.takeIf { a -> a.isNotBlank() } }
+                    .distinct()
+                    .take(4)
+            } else {
+                profile.getTopArtists(limit = 4).map { it.artistName }.filter { it.isNotBlank() }
+            }
+            val seedSource = if (isSpotifyConnected && !isGoogleSignedIn) {
+                spotifyTaste + spotifyPlaylistTracks + userHistory
+            } else {
+                likedPlaylist + userHistory
+            }
+            val seedTracks = seedSource.filter { it.id.length == 11 }.take(3)
 
             // A. Algorithmic Song Radio for top tracks (brings 20+ fresh songs with similar acoustic vibe)
             for (st in seedTracks) {
@@ -99,20 +143,39 @@ object RecommendationEngine {
                 } catch (e: Exception) {}
             }
 
-            // Collect candidate pool with dynamic discovery songs included, deduplicated by canonical identity
+            // Collect candidate pool strictly following Google / Spotify connection mode
             val syncFeed = YouTubeSyncEngine.musicFeed.value
-            val rawCandidatePool = (
+            val ytMusicPool = (
                 dynamicDiscoveryTracks +
-                spotifyTaste +
                 syncFeed.quickPicks +
                 syncFeed.listenAgain +
                 syncFeed.recommendedVideos +
                 syncFeed.trendingCharts +
-                importedPlaylistTracks +
+                ytPlaylistTracks +
                 userHistory +
                 likedPlaylist +
                 VideoRepository.sampleVideos
-            ).filter { it.id !in recentPlayedIds }
+            ).filter { !it.album.equals("Spotify", ignoreCase = true) && !it.views.equals("Spotify", ignoreCase = true) }
+
+            val combinedRawPool = when {
+                isGoogleSignedIn && !isSpotifyConnected -> {
+                    // Google signed in only: strictly YouTube Music recommendations
+                    ytMusicPool
+                }
+                isSpotifyConnected && !isGoogleSignedIn -> {
+                    // Spotify connected only: Spotify taste + Spotify playlists + matching song radio
+                    mixTracks(spotifyTaste + spotifyPlaylistTracks, dynamicDiscoveryTracks) + userHistory + VideoRepository.sampleVideos
+                }
+                isGoogleSignedIn && isSpotifyConnected -> {
+                    // Both Google & Spotify connected: mix both evenly
+                    mixTracks(ytMusicPool, spotifyTaste + spotifyPlaylistTracks)
+                }
+                else -> {
+                    ytMusicPool
+                }
+            }
+
+            val rawCandidatePool = combinedRawPool.filter { it.id !in recentPlayedIds }
             val candidatePool = SongDeduplicationEngine.deduplicate(rawCandidatePool)
 
             // Deduplication tracker across all smart sections (both Video ID & Canonical Song Identity)

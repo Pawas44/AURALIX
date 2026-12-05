@@ -2,8 +2,12 @@
 
 package com.videoguard.app.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -40,6 +44,7 @@ fun PlaylistDetailScreen(
     onBack: () -> Unit,
     onVideoSelected: (VideoItem, List<VideoItem>) -> Unit,
     initialPlaylist: UserPlaylist? = null,
+    onAlbumClick: ((UserPlaylist) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isDownloads = playlistId == "downloads"
@@ -116,6 +121,8 @@ fun PlaylistDetailScreen(
     var isSearchingAddSong by remember { mutableStateOf(false) }
     var songToDelete by remember { mutableStateOf<VideoItem?>(null) }
     var showClearAllDialog by remember { mutableStateOf(false) }
+    var longPressedTrack by remember { mutableStateOf<VideoItem?>(null) }
+    val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
     suspend fun refreshVideos() {
@@ -558,6 +565,10 @@ fun PlaylistDetailScreen(
                         video = video,
                         isDownloads = isDownloads,
                         onClick = { onVideoSelected(video, currentVideos) },
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            longPressedTrack = video
+                        },
                         onRemove = {
                             if (isDownloads) {
                                 songToDelete = video
@@ -755,20 +766,35 @@ fun PlaylistDetailScreen(
             shape = RoundedCornerShape(16.dp)
         )
     }
+
+    longPressedTrack?.let { trk ->
+        com.videoguard.app.ui.components.SongContextMenuSheet(
+            track = trk,
+            contextQueue = currentVideos,
+            onPlay = onVideoSelected,
+            onAlbumClick = onAlbumClick,
+            onDismiss = { longPressedTrack = null }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlaylistItemRow(
     index: Int,
     video: VideoItem,
     isDownloads: Boolean = false,
     onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
     onRemove: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

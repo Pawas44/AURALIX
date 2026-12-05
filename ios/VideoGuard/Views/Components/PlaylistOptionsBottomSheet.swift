@@ -227,3 +227,119 @@ private extension View {
         clipShape(RoundedCorner(radius: radius, corners: corners))
     }
 }
+
+/// Reusable Song Long-Press Context Menu supporting Play, Play Next, Add to Queue,
+/// Play Similar Music, Like, Download, Share, and View Album across iOS views.
+struct SongContextMenuModifier: ViewModifier {
+    let track: VideoItem
+    let queue: [VideoItem]
+    let onPlay: (VideoItem, [VideoItem]) -> Void
+    var onAlbumClick: ((UserPlaylist) -> Void)? = nil
+
+    @ObservedObject var userData = UserDataRepository.shared
+    @State private var showUnavailableAlbumAlert = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button(action: {
+                    onPlay(track, queue.isEmpty ? [track] : queue)
+                }) {
+                    Label("Play", systemImage: "play.fill")
+                }
+
+                Button(action: {
+                    MediaPlaybackService.shared.playNext(track)
+                }) {
+                    Label("Play Next", systemImage: "text.insert")
+                }
+
+                Button(action: {
+                    MediaPlaybackService.shared.addToQueue(track)
+                }) {
+                    Label("Add to Queue", systemImage: "text.append")
+                }
+
+                Button(action: {
+                    MediaPlaybackService.shared.playSimilarMusic(track)
+                }) {
+                    Label("Play Similar Music", systemImage: "dot.radiowaves.left.and.right")
+                }
+
+                let isLiked = userData.isLiked(track.id)
+                Button(action: {
+                    userData.toggleLike(track)
+                }) {
+                    Label(isLiked ? "Unlike" : "Like", systemImage: isLiked ? "hand.thumbsup.fill" : "hand.thumbsup")
+                }
+
+                let isDownloaded = userData.isDownloaded(id: track.id)
+                Button(action: {
+                    if !isDownloaded {
+                        userData.startDownload(video: track)
+                    }
+                }) {
+                    Label(isDownloaded ? "Downloaded" : "Download", systemImage: isDownloaded ? "checkmark.circle.fill" : "arrow.down.circle")
+                }
+
+                Button(action: shareTrack) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+
+                Button(action: viewAlbum) {
+                    Label("View Album", systemImage: "square.stack")
+                }
+            }
+            .alert(
+                track.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame
+                    ? "Single Release Info"
+                    : "Album information unavailable",
+                isPresented: $showUnavailableAlbumAlert
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                let art = track.originalArtist.isEmpty ? (track.artist.isEmpty ? track.channelName : track.artist) : track.originalArtist
+                if track.album.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare("Single") == .orderedSame {
+                    Text("Track: \(track.title)\nArtist: \(art)\nRelease: Single (no separate multi-track album).")
+                } else {
+                    Text("Album information is unavailable for \"\(track.title)\" by \(art).")
+                }
+            }
+    }
+
+    private func shareTrack() {
+        let artistLabel = track.artist.isEmpty ? track.channelName : track.artist
+        let shareText = "Listen to \(track.title) by \(artistLabel) on AURALIX: https://youtu.be/\(track.id)"
+        let av = UIActivityViewController(activityItems: [shareText], applicationActivities: nil)
+        if let root = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .flatMap({ $0.windows })
+            .first(where: { $0.isKeyWindow })?.rootViewController {
+            root.present(av, animated: true)
+        }
+    }
+
+    private func viewAlbum() {
+        Task {
+            let resolved = await AlbumDataRepository.shared.resolveAlbumForTrack(track)
+            await MainActor.run {
+                if let alb = resolved, let onAlbumClick = onAlbumClick {
+                    onAlbumClick(AlbumDataRepository.shared.toUserPlaylist(album: alb))
+                } else {
+                    showUnavailableAlbumAlert = true
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    func songContextMenu(
+        track: VideoItem,
+        queue: [VideoItem] = [],
+        onPlay: @escaping (VideoItem, [VideoItem]) -> Void,
+        onAlbumClick: ((UserPlaylist) -> Void)? = nil
+    ) -> some View {
+        modifier(SongContextMenuModifier(track: track, queue: queue, onPlay: onPlay, onAlbumClick: onAlbumClick))
+    }
+}

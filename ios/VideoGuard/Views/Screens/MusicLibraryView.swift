@@ -251,6 +251,12 @@ struct MusicLibraryView: View {
                                                 .frame(width: 110, alignment: .leading)
                                         }
                                     }
+                                    .songContextMenu(
+                                        track: track,
+                                        queue: Array(userData.watchHistory.prefix(12)),
+                                        onPlay: onTrackSelected,
+                                        onAlbumClick: onPlaylistClick
+                                    )
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -273,6 +279,12 @@ struct MusicLibraryView: View {
                                     MadeForYouTrackCard(track: track) {
                                         onTrackSelected(track, [track])
                                     }
+                                    .songContextMenu(
+                                        track: track,
+                                        queue: sampleTracks,
+                                        onPlay: onTrackSelected,
+                                        onAlbumClick: onPlaylistClick
+                                    )
                                 }
                             }
                             .padding(.horizontal, 16)

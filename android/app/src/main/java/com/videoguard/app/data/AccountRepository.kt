@@ -125,6 +125,9 @@ object AccountRepository {
         )
         _currentAccount.value = account
         saveAccount(account)
+        CoroutineScope(Dispatchers.IO).launch {
+            com.videoguard.app.recommendation.RecommendationEngine.refreshHomeFeed(forceRefresh = true)
+        }
     }
 
     fun signOut() {
@@ -137,6 +140,9 @@ object AccountRepository {
             android.webkit.CookieManager.getInstance().flush()
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            com.videoguard.app.recommendation.RecommendationEngine.refreshHomeFeed(forceRefresh = true)
         }
     }
 

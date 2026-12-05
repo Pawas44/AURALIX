@@ -371,7 +371,20 @@ object AlbumDataRepository {
     suspend fun getOrFetchAlbumTracks(album: AlbumItem): List<VideoItem> = withContext(Dispatchers.IO) {
         val tracksToReturn = if (album.tracks.isNotEmpty()) {
             album.tracks
-        } else if (album.id.startsWith("OLAK5uy_") || album.id.startsWith("MPREb_") || album.id.startsWith("PL") || album.id.startsWith("VL")) {
+        } else if (album.id.startsWith("MPREb_") || album.id.startsWith("OLAK5uy_")) {
+            val releaseTracks = YouTubeSyncEngine.fetchAlbumRelease(album.id)?.tracks.orEmpty()
+            val plTracks = releaseTracks.ifEmpty { YouTubeSyncEngine.fetchPlaylistVideos(album.id) }
+            if (plTracks.isNotEmpty()) {
+                plTracks.map {
+                    it.copy(
+                        album = album.title,
+                        artist = if (it.artist.isNotBlank() && it.artist != "YouTube Music") it.artist else album.artist
+                    )
+                }
+            } else {
+                fetchAlbumTracksViaSearch(album)
+            }
+        } else if (album.id.startsWith("PL") || album.id.startsWith("VL")) {
             val plTracks = YouTubeSyncEngine.fetchPlaylistVideos(album.id)
             if (plTracks.isNotEmpty()) {
                 plTracks.map {
@@ -469,6 +482,22 @@ object AlbumDataRepository {
                 tracks = fetchedTracks,
                 trackCount = if (localByTrack.trackCount > 0) localByTrack.trackCount else fetchedTracks.size
             )
+        }
+
+        // 1b. Query YouTube Music /next endpoint directly for this track's canonical MPREb_ album ID
+        if (track.id.length == 11) {
+            val innerTubeAlbum = try {
+                YouTubeSyncEngine.resolveTrackAlbumFromInnerTube(track.id)
+            } catch (_: Exception) {
+                null
+            }
+            if (innerTubeAlbum != null && innerTubeAlbum.title.isNotBlank()) {
+                val finalTracks = innerTubeAlbum.tracks.ifEmpty { listOf(track.copy(album = innerTubeAlbum.title)) }
+                return@withContext innerTubeAlbum.copy(
+                    tracks = finalTracks,
+                    trackCount = finalTracks.size
+                )
+            }
         }
 
         if (hasNamedAlbum) {

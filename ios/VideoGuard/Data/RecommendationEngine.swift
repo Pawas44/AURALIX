@@ -38,8 +38,23 @@ final class RecommendationEngine: ObservableObject {
     
     private init() {}
     
+    private func mixTracks(_ primary: [VideoItem], _ secondary: [VideoItem]) -> [VideoItem] {
+        if primary.isEmpty { return secondary }
+        if secondary.isEmpty { return primary }
+        var out: [VideoItem] = []
+        let maxLen = max(primary.count, secondary.count)
+        for i in 0..<maxLen {
+            if i < primary.count { out.append(primary[i]) }
+            if i < secondary.count { out.append(secondary[i]) }
+        }
+        return out
+    }
+
     /**
      * Asynchronously re-generates all personalized smart home sections.
+     * - Google signed in only: YT Music recommendations only
+     * - Spotify connected/imported only: Spotify recommendations mixed with song radio seeds
+     * - Both connected: blends YT Music and Spotify recommendations evenly
      */
     @discardableResult
     func refreshHomeFeed(selectedMood: String? = nil, forceRefresh: Bool = false) async -> SmartHomeFeed {
@@ -52,13 +67,27 @@ final class RecommendationEngine: ObservableObject {
         let profile = UserTasteProfile.shared
         let userHistory = UserDataRepository.shared.history
         let userPlaylists = UserDataRepository.shared.playlists
-        let likedPlaylist = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
-        let importedPlaylistTracks = userPlaylists.flatMap { $0.videos }
+        let isGoogleSignedIn = AccountRepository.shared.isSignedIn || YouTubeSyncEngine.shared.hasAuthCookies()
+        let spotifyPlaylists = userPlaylists.filter { $0.id.hasPrefix("spotify_") || $0.iconType == "spotify" }
+        let isSpotifyConnected = SpotifyImportEngine.shared.isConnected || !spotifyPlaylists.isEmpty
+        let spotifyPlaylistTracks = isSpotifyConnected ? spotifyPlaylists.flatMap { $0.videos } : []
+
+        let ytPlaylists = userPlaylists.filter { !$0.id.hasPrefix("spotify_") && $0.iconType != "spotify" }
+        let likedPlaylist = ytPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+        let ytPlaylistTracks = ytPlaylists.flatMap { $0.videos }
         
         // 1. Dynamic taste discovery from YouTube Music
         var dynamicDiscoveryTracks: [VideoItem] = []
-        let topArtists = profile.getTopArtists(limit: 4).map { $0.artistName }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let seedTracks = (likedPlaylist + userHistory).filter { $0.id.count == 11 }.prefix(3)
+        let topArtists: [String]
+        if isSpotifyConnected && !isGoogleSignedIn {
+            topArtists = Array(Set(spotifyPlaylistTracks.compactMap {
+                $0.artist.split(separator: ",").first.map { String($0).trimmingCharacters(in: .whitespaces) }
+            }.filter { !$0.isEmpty })).prefix(4).map { $0 }
+        } else {
+            topArtists = profile.getTopArtists(limit: 4).map { $0.artistName }.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        }
+        let seedSource = (isSpotifyConnected && !isGoogleSignedIn) ? (spotifyPlaylistTracks + userHistory) : (likedPlaylist + userHistory)
+        let seedTracks = seedSource.filter { $0.id.count == 11 }.prefix(3)
         
         // A. Algorithmic Song Radio for top tracks
         for st in seedTracks {
@@ -83,18 +112,33 @@ final class RecommendationEngine: ObservableObject {
             }
         }
         
-        // Candidate pool collection
+        // Candidate pool filtered & mixed based on connected account providers
         let syncFeed = YouTubeSyncEngine.shared.musicFeed
-        var rawCandidatePool: [VideoItem] = []
-        rawCandidatePool.append(contentsOf: dynamicDiscoveryTracks)
-        rawCandidatePool.append(contentsOf: syncFeed.quickPicks)
-        rawCandidatePool.append(contentsOf: syncFeed.listenAgain)
-        rawCandidatePool.append(contentsOf: syncFeed.recommendedVideos)
-        rawCandidatePool.append(contentsOf: syncFeed.trendingCharts)
-        rawCandidatePool.append(contentsOf: importedPlaylistTracks)
-        rawCandidatePool.append(contentsOf: userHistory)
-        rawCandidatePool.append(contentsOf: likedPlaylist)
-        rawCandidatePool.append(contentsOf: VideoRepository.sampleVideos)
+        var ytMusicPool: [VideoItem] = []
+        ytMusicPool.append(contentsOf: dynamicDiscoveryTracks)
+        ytMusicPool.append(contentsOf: syncFeed.quickPicks)
+        ytMusicPool.append(contentsOf: syncFeed.listenAgain)
+        ytMusicPool.append(contentsOf: syncFeed.recommendedVideos)
+        ytMusicPool.append(contentsOf: syncFeed.trendingCharts)
+        ytMusicPool.append(contentsOf: ytPlaylistTracks)
+        ytMusicPool.append(contentsOf: userHistory)
+        ytMusicPool.append(contentsOf: likedPlaylist)
+        ytMusicPool.append(contentsOf: VideoRepository.sampleVideos)
+        ytMusicPool = ytMusicPool.filter {
+            $0.album.caseInsensitiveCompare("Spotify") != .orderedSame &&
+            $0.views.caseInsensitiveCompare("Spotify") != .orderedSame
+        }
+
+        let rawCandidatePool: [VideoItem]
+        if isGoogleSignedIn && !isSpotifyConnected {
+            rawCandidatePool = ytMusicPool
+        } else if isSpotifyConnected && !isGoogleSignedIn {
+            rawCandidatePool = mixTracks(spotifyPlaylistTracks, dynamicDiscoveryTracks) + userHistory + VideoRepository.sampleVideos
+        } else if isGoogleSignedIn && isSpotifyConnected {
+            rawCandidatePool = mixTracks(ytMusicPool, spotifyPlaylistTracks)
+        } else {
+            rawCandidatePool = ytMusicPool
+        }
         
         let candidatePool = SongDeduplicationEngine.shared.deduplicate(rawCandidatePool)
         

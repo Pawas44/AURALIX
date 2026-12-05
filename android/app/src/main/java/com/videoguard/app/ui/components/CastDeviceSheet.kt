@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaRouter
 import android.os.Build
 import android.provider.Settings
+import androidx.appcompat.view.ContextThemeWrapper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
@@ -38,6 +40,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.mediarouter.app.MediaRouteButton
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.gms.cast.framework.CastState
+import com.videoguard.app.cast.CastManager
+import com.videoguard.app.service.PlaybackController
 
 private data class OutputDeviceEntry(
     val id: String,
@@ -45,20 +53,25 @@ private data class OutputDeviceEntry(
     val subtitle: String,
     val icon: ImageVector,
     val isActive: Boolean,
-    val isExternal: Boolean,
     val routeInfo: MediaRouter.RouteInfo? = null
 )
 
 /**
- * Inspects real Android MediaRouter routes and AudioManager output devices
- * for connecting playback or opening Android's native Cast / Bluetooth settings.
- * Displays an explicit unavailable state when no cast or external devices exist.
+ * Integrates the official Google Cast SDK (MediaRouteButton + CastContext) together
+ * with Android MediaRouter & AudioManager device discovery and system fallback.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    val isCastSdkAvailable by CastManager.isSdkAvailable.collectAsState()
+    val castState by CastManager.castState.collectAsState()
+    val isCastConnected by CastManager.isConnected.collectAsState()
+    val connectedCastDevice by CastManager.connectedDeviceName.collectAsState()
+    val castStatusMessage by CastManager.statusMessage.collectAsState()
+    val currentTrack by PlaybackController.currentTrack.collectAsState()
 
     val (activeRouteName, externalDevices) = remember(refreshTrigger) {
         discoverRealPlaybackDevices(context)
@@ -86,13 +99,13 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Cast,
+                        imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
                         contentDescription = null,
                         tint = Color(0xFF38BDF8),
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
-                        text = "Connect to a device",
+                        text = "Cast & Connect",
                         color = Color.White,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -130,9 +143,118 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                 modifier = Modifier.padding(vertical = 10.dp)
             )
 
-            // Current Device Card
+            // Google Cast SDK Native MediaRouteButton Picker Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isCastConnected) Color(0xFF1A293B) else Color(0xFF1F2335),
+                border = BorderStroke(
+                    1.dp,
+                    if (isCastConnected) Color(0xFF38BDF8).copy(alpha = 0.7f) else Color.White.copy(alpha = 0.14f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF38BDF8).copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isCastConnected) Icons.Default.CastConnected else Icons.Default.Cast,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = when {
+                                    isCastConnected -> connectedCastDevice ?: "Chromecast Device"
+                                    castState == CastState.CONNECTING -> "Connecting to Cast..."
+                                    castState == CastState.NOT_CONNECTED -> "Chromecast Devices Ready"
+                                    else -> "Google Cast"
+                                },
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = when {
+                                    !castStatusMessage.isNullOrBlank() -> castStatusMessage!!
+                                    isCastConnected -> "Active Google Cast session"
+                                    !isCastSdkAvailable -> "Google Play Services Cast unavailable on this device"
+                                    castState == CastState.NO_DEVICES_AVAILABLE -> "No Chromecast devices found on your Wi-Fi"
+                                    else -> "Tap the Cast icon on the right to choose a device"
+                                },
+                                color = if (isCastConnected) Color(0xFF38BDF8) else Color(0xFF9E9EAF),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        if (isCastSdkAvailable) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    val themedCtx = ContextThemeWrapper(ctx, androidx.appcompat.R.style.Theme_AppCompat_NoActionBar)
+                                    MediaRouteButton(themedCtx).apply {
+                                        try {
+                                            CastButtonFactory.setUpMediaRouteButton(ctx.applicationContext, this)
+                                        } catch (_: Exception) {}
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+
+                    if (isCastConnected) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (currentTrack != null) {
+                                Button(
+                                    onClick = {
+                                        CastManager.castTrack(currentTrack!!, PlaybackController.currentTimeSeconds.value)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF38BDF8),
+                                        contentColor = Color.Black
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Cast Now Playing", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { CastManager.disconnect() },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFF5252).copy(alpha = 0.6f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Disconnect", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Current Local Output Card
             Text(
-                text = "CURRENT OUTPUT",
+                text = "LOCAL AUDIO OUTPUT",
                 color = Color(0xFF9E9EAF),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -142,8 +264,8 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1F2335),
-                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f)),
+                color = Color(0xFF181A27),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -152,49 +274,43 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Smartphone,
-                            contentDescription = null,
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Smartphone,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = activeRouteName.ifBlank { "This device" },
                             color = Color.White,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Active audio output",
-                            color = Color(0xFF38BDF8),
+                            text = if (isCastConnected) "Local output paused/standby" else "Currently playing on this output",
+                            color = Color(0xFF8E90A2),
                             fontSize = 12.sp
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Default.CheckCircle,
-                        contentDescription = "Active",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (!isCastConnected) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Active",
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Text(
-                text = "AVAILABLE & NEARBY DEVICES",
+                text = "BLUETOOTH & WIRELESS ROUTES",
                 color = Color(0xFF9E9EAF),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -212,28 +328,27 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 20.dp),
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Icon(
                             imageVector = Icons.Default.Speaker,
                             contentDescription = null,
                             tint = Color(0xFF8E90A2),
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(26.dp)
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "No cast or external devices available",
+                            text = "No Bluetooth or wired devices connected",
                             color = Color.White,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Google Cast SDK is not bundled or no wireless display / Bluetooth speaker is currently connected.",
+                            text = "Pair a speaker or select a Chromecast device above.",
                             color = Color(0xFF8E90A2),
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp
+                            fontSize = 12.sp
                         )
                     }
                 }
@@ -241,7 +356,7 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp),
+                        .heightIn(max = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(externalDevices, key = { it.id }) { dev ->
@@ -313,7 +428,7 @@ fun CastDeviceBottomSheet(onDismiss: () -> Unit) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -377,7 +492,6 @@ private fun discoverRealPlaybackDevices(context: Context): Pair<String, List<Out
                             Icons.Default.Cast
                         },
                         isActive = isSelected,
-                        isExternal = true,
                         routeInfo = route
                     )
                 )
@@ -420,7 +534,6 @@ private fun discoverRealPlaybackDevices(context: Context): Pair<String, List<Out
                         subtitle = label,
                         icon = icon,
                         isActive = true,
-                        isExternal = true,
                         routeInfo = null
                     )
                 )

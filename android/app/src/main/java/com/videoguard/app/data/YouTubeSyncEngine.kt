@@ -1081,6 +1081,168 @@ object YouTubeSyncEngine {
     }
 
     /**
+     * Queries YouTube Music `/next` for a track's canonical album browseId (`MPREb_...`)
+     * and returns the populated [AlbumItem] via [fetchAlbumRelease].
+     */
+    suspend fun resolveTrackAlbumFromInnerTube(videoId: String): AlbumItem? = withContext(Dispatchers.IO) {
+        if (videoId.length != 11) return@withContext null
+        try {
+            val payload = JSONObject().apply {
+                put("context", buildMusicContext())
+                put("videoId", videoId)
+                put("isAudioOnly", true)
+            }
+            val resp = callInnerTubeMusic("next", payload) ?: return@withContext null
+            var detectedBrowseId = ""
+            fun findAlbumBrowseId(node: Any?) {
+                if (detectedBrowseId.isNotBlank() || node == null) return
+                when (node) {
+                    is JSONObject -> {
+                        val be = node.optJSONObject("browseEndpoint")
+                        val bid = be?.optString("browseId", "").orEmpty()
+                        if (bid.startsWith("MPREb_")) {
+                            detectedBrowseId = bid
+                            return
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            findAlbumBrowseId(node.opt(keys.next()))
+                            if (detectedBrowseId.isNotBlank()) return
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            findAlbumBrowseId(node.opt(i))
+                            if (detectedBrowseId.isNotBlank()) return
+                        }
+                    }
+                }
+            }
+            findAlbumBrowseId(resp)
+            if (detectedBrowseId.isNotBlank()) {
+                return@withContext fetchAlbumRelease(detectedBrowseId)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("YouTubeSyncEngine", "resolveTrackAlbumFromInnerTube failed: ${e.message}")
+        }
+        null
+    }
+
+    /**
+     * Browses a YouTube Music Album/EP/Single (`MPREb_...` or `OLAK5uy_...`),
+     * returning header metadata (title, artist, year, releaseType, coverUrl) and enriched tracks.
+     */
+    suspend fun fetchAlbumRelease(browseId: String): AlbumItem? = withContext(Dispatchers.IO) {
+        if (browseId.isBlank()) return@withContext null
+        try {
+            val effectiveBrowse = if (browseId.startsWith("OLAK5uy_")) "VL$browseId" else browseId
+            val payload = JSONObject().apply {
+                put("context", buildMusicContext())
+                put("browseId", effectiveBrowse)
+            }
+            val resp = callInnerTubeMusic("browse", payload) ?: callInnerTube("browse", payload) ?: return@withContext null
+
+            var headerTitle = ""
+            var headerArtist = ""
+            var headerYear = "2024"
+            var headerReleaseType = "Album"
+            var headerCover = ""
+
+            fun extractRunsText(obj: JSONObject?, key: String): List<String> {
+                val runs = obj?.optJSONObject(key)?.optJSONArray("runs") ?: return emptyList()
+                return (0 until runs.length()).mapNotNull { i ->
+                    runs.optJSONObject(i)?.optString("text", "")?.trim()?.takeIf { it.isNotBlank() }
+                }
+            }
+
+            fun findHeader(node: Any?) {
+                if (headerTitle.isNotBlank() || node == null) return
+                when (node) {
+                    is JSONObject -> {
+                        val renderer = node.optJSONObject("musicResponsiveHeaderRenderer")
+                            ?: node.optJSONObject("musicDetailHeaderRenderer")
+                        if (renderer != null) {
+                            headerTitle = extractRunsText(renderer, "title").joinToString("")
+                            val strapline = extractRunsText(renderer, "straplineTextOne")
+                                .filter { it != "•" && it != "," && it != "&" }
+                            if (strapline.isNotEmpty()) {
+                                headerArtist = strapline.joinToString(", ")
+                            }
+                            val subtitle = extractRunsText(renderer, "subtitle")
+                            val artistFallback = mutableListOf<String>()
+                            for (part in subtitle) {
+                                if (part == "•" || part == "," || part == "&") continue
+                                when {
+                                    part.equals("Album", true) || part.equals("EP", true) ||
+                                        part.equals("Single", true) || part.equals("Mixtape", true) -> headerReleaseType = part
+                                    part.matches(Regex("^\\d{4}$")) -> headerYear = part
+                                    part.length > 1 && !part.contains("song", true) && !part.contains("track", true) -> artistFallback.add(part)
+                                }
+                            }
+                            if (headerArtist.isBlank() && artistFallback.isNotEmpty()) {
+                                headerArtist = artistFallback.joinToString(", ")
+                            }
+                            val thumbObj = renderer.optJSONObject("thumbnail")
+                            val thumbs = thumbObj?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                                ?: thumbObj?.optJSONObject("croppedSquareThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                                ?: thumbObj?.optJSONArray("thumbnails")
+                            val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                                thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "").orEmpty()
+                            } else ""
+                            headerCover = AlbumArtworkResolver.cleanUrl(rawThumb)
+                            return
+                        }
+                        val keys = node.keys()
+                        while (keys.hasNext()) {
+                            findHeader(node.opt(keys.next()))
+                            if (headerTitle.isNotBlank()) return
+                        }
+                    }
+                    is JSONArray -> {
+                        for (i in 0 until node.length()) {
+                            findHeader(node.opt(i))
+                            if (headerTitle.isNotBlank()) return
+                        }
+                    }
+                }
+            }
+            findHeader(resp)
+
+            val rawTracks = mutableListOf<VideoItem>()
+            extractVideosRecursively(resp, rawTracks)
+            val tracks = rawTracks.distinctBy { it.id }.map { trk ->
+                val needsCover = trk.thumbnailUrl.contains("hqdefault") || trk.thumbnailUrl.isBlank()
+                val enrichedCover = if (needsCover && headerCover.isNotBlank()) headerCover else trk.thumbnailUrl
+                val enrichedArtist = if (trk.artist.isBlank() || trk.artist == "YouTube Music") {
+                    headerArtist.ifBlank { trk.artist }
+                } else trk.artist
+                trk.copy(
+                    album = headerTitle.ifBlank { trk.album },
+                    artist = enrichedArtist,
+                    channelName = enrichedArtist.ifBlank { trk.channelName },
+                    thumbnailUrl = enrichedCover
+                )
+            }
+
+            if (headerTitle.isBlank() && tracks.isEmpty()) return@withContext null
+
+            AlbumItem(
+                id = browseId,
+                title = headerTitle.ifBlank { tracks.firstOrNull()?.album?.takeIf { it != "Single" } ?: "Album" },
+                artist = headerArtist.ifBlank { tracks.firstOrNull()?.artist ?: "Unknown Artist" },
+                coverUrl = headerCover.ifBlank { tracks.firstOrNull()?.thumbnailUrl ?: "" },
+                year = headerYear,
+                trackCount = tracks.size,
+                releaseType = headerReleaseType,
+                tracks = tracks
+            )
+        } catch (e: Exception) {
+            android.util.Log.w("YouTubeSyncEngine", "fetchAlbumRelease error for $browseId: ${e.message}")
+            null
+        }
+    }
+
+    /**
      * Syncs real user channel name, handle, and avatar from YouTube account.
      */
     suspend fun syncProfileDetails() = withContext(Dispatchers.IO) {

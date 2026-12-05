@@ -464,6 +464,47 @@ class MediaPlaybackService: ObservableObject {
         }
     }
 
+    func playNext(_ track: VideoItem) {
+        DispatchQueue.main.async {
+            self.isQueueClearedByUser = false
+            guard let current = self.currentTrack, !self.playbackQueue.isEmpty else {
+                self.playTrack(track, queue: [track])
+                return
+            }
+            let curIdx = self.playbackQueue.firstIndex(where: { $0.id == current.id }) ?? 0
+            var idx = self.playbackQueue.count - 1
+            while idx > curIdx {
+                if self.playbackQueue[idx].id == track.id {
+                    self.playbackQueue.remove(at: idx)
+                }
+                idx -= 1
+            }
+            let insertIdx = min(self.playbackQueue.count, curIdx + 1)
+            self.playbackQueue.insert(track, at: insertIdx)
+        }
+    }
+
+    func addToQueue(_ track: VideoItem) {
+        DispatchQueue.main.async {
+            self.isQueueClearedByUser = false
+            guard self.currentTrack != nil, !self.playbackQueue.isEmpty else {
+                self.playTrack(track, queue: [track])
+                return
+            }
+            if !self.playbackQueue.contains(where: { $0.id == track.id }) {
+                self.playbackQueue.append(track)
+            }
+        }
+    }
+
+    func playSimilarMusic(_ seedTrack: VideoItem) {
+        DispatchQueue.main.async {
+            self.isQueueClearedByUser = false
+            self.isPersonalizedRadioMode = true
+        }
+        playTrack(seedTrack, queue: [seedTrack])
+    }
+
     func isSongFinished() -> Bool {
         let cur = currentTimeSeconds
         let dur = durationSeconds
@@ -708,19 +749,49 @@ class MediaPlaybackService: ObservableObject {
 
             var rawCandidates: [VideoItem] = []
             rawCandidates.append(contentsOf: radioTracks)
-            rawCandidates.append(contentsOf: smartFeed.recommendedForYou)
-            rawCandidates.append(contentsOf: smartFeed.madeForYou)
-            rawCandidates.append(contentsOf: smartFeed.discoverWeekly)
-            rawCandidates.append(contentsOf: smartFeed.trendingInFavouriteGenres)
-            rawCandidates.append(contentsOf: smartFeed.hiddenGems)
-            if let because = smartFeed.becauseYouListenedTo {
-                rawCandidates.append(contentsOf: because.tracks)
+            let isGoogleSignedIn = await MainActor.run { AccountRepository.shared.isSignedIn || YouTubeSyncEngine.shared.hasAuthCookies() }
+            let spotifyTracks = await MainActor.run {
+                userPlaylists.filter { $0.id.hasPrefix("spotify_") || $0.iconType == "spotify" }.flatMap { $0.videos }
             }
-            for mix in smartFeed.dailyMixes {
-                rawCandidates.append(contentsOf: mix.tracks)
+            let isSpotifyConnected = SpotifyImportEngine.shared.isConnected || !spotifyTracks.isEmpty
+
+            if isGoogleSignedIn && !isSpotifyConnected {
+                // Google-signed-in only: strictly YouTube Music tracks
+                let ytPool = (
+                    smartFeed.recommendedForYou +
+                    smartFeed.madeForYou +
+                    smartFeed.discoverWeekly +
+                    smartFeed.trendingInFavouriteGenres +
+                    smartFeed.hiddenGems +
+                    (smartFeed.becauseYouListenedTo?.tracks ?? []) +
+                    smartFeed.dailyMixes.flatMap { $0.tracks } +
+                    syncFeed.quickPicks +
+                    syncFeed.listenAgain
+                ).filter {
+                    $0.album.caseInsensitiveCompare("Spotify") != .orderedSame &&
+                    $0.views.caseInsensitiveCompare("Spotify") != .orderedSame
+                }
+                rawCandidates.append(contentsOf: ytPool)
+            } else if isSpotifyConnected && !isGoogleSignedIn {
+                rawCandidates.append(contentsOf: spotifyTracks)
+                rawCandidates.append(contentsOf: smartFeed.recommendedForYou)
+                rawCandidates.append(contentsOf: smartFeed.madeForYou)
+            } else {
+                rawCandidates.append(contentsOf: spotifyTracks)
+                rawCandidates.append(contentsOf: smartFeed.recommendedForYou)
+                rawCandidates.append(contentsOf: smartFeed.madeForYou)
+                rawCandidates.append(contentsOf: smartFeed.discoverWeekly)
+                rawCandidates.append(contentsOf: smartFeed.trendingInFavouriteGenres)
+                rawCandidates.append(contentsOf: smartFeed.hiddenGems)
+                if let because = smartFeed.becauseYouListenedTo {
+                    rawCandidates.append(contentsOf: because.tracks)
+                }
+                for mix in smartFeed.dailyMixes {
+                    rawCandidates.append(contentsOf: mix.tracks)
+                }
+                rawCandidates.append(contentsOf: syncFeed.quickPicks)
+                rawCandidates.append(contentsOf: syncFeed.listenAgain)
             }
-            rawCandidates.append(contentsOf: syncFeed.quickPicks)
-            rawCandidates.append(contentsOf: syncFeed.listenAgain)
             rawCandidates.append(contentsOf: await tasteSearchTask)
 
             if rawCandidates.count < 10 {

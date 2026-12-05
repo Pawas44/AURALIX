@@ -446,6 +446,9 @@ fun MainScreen() {
                                 } catch (e: Exception) {
                                     android.util.Log.e("MainScreen", "Error playing track", e)
                                 }
+                            },
+                            onAlbumClick = { albumPlaylist ->
+                                activePlaylist = albumPlaylist
                             }
                         )
                     }

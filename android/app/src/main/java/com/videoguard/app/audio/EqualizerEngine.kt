@@ -2,15 +2,18 @@ package com.videoguard.app.audio
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
+import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
 import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.lang.ref.WeakReference
 import kotlin.math.ln
 
 /**
@@ -30,7 +33,19 @@ object EqualizerEngine {
     private const val KEY_PRESET = "eq_preset"
     private const val KEY_BASS = "eq_bass"
     private const val KEY_VIRTUALIZER = "eq_virtualizer"
+    private const val KEY_REVERB_PRESET = "eq_reverb_preset"
+    private const val KEY_REVERB_LEVEL = "eq_reverb_level"
     private const val KEY_BAND_PREFIX = "eq_band_10_"
+
+    val REVERB_PRESETS: LinkedHashMap<String, Short> = linkedMapOf(
+        "None" to PresetReverb.PRESET_NONE,
+        "Small Room" to PresetReverb.PRESET_SMALLROOM,
+        "Medium Room" to PresetReverb.PRESET_MEDIUMROOM,
+        "Large Room" to PresetReverb.PRESET_LARGEROOM,
+        "Medium Hall" to PresetReverb.PRESET_MEDIUMHALL,
+        "Large Hall" to PresetReverb.PRESET_LARGEHALL,
+        "Plate" to PresetReverb.PRESET_PLATE
+    )
 
     const val MAX_GAIN_DB = 10f
     const val MIN_GAIN_DB = -10f
@@ -79,11 +94,19 @@ object EqualizerEngine {
     private val _virtualizerPercent = MutableStateFlow(20)
     val virtualizerPercent: StateFlow<Int> = _virtualizerPercent.asStateFlow()
 
+    private val _reverbPreset = MutableStateFlow("None")
+    val reverbPreset: StateFlow<String> = _reverbPreset.asStateFlow()
+
+    private val _reverbLevelPercent = MutableStateFlow(70)
+    val reverbLevelPercent: StateFlow<Int> = _reverbLevelPercent.asStateFlow()
+
     private var activeAudioSessionId: Int = -1
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var legacyEqualizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
+    private var presetReverb: PresetReverb? = null
+    private var activeAuxPlayerRef: WeakReference<MediaPlayer>? = null
     private var prefs: SharedPreferences? = null
     private var isInitialized = false
 
@@ -98,6 +121,8 @@ object EqualizerEngine {
         val savedPreset = sp.getString(KEY_PRESET, "Bass Boost") ?: "Bass Boost"
         val savedBass = sp.getInt(KEY_BASS, 30)
         val savedVirt = sp.getInt(KEY_VIRTUALIZER, 20)
+        val savedReverbPreset = sp.getString(KEY_REVERB_PRESET, "None") ?: "None"
+        val savedReverbLevel = sp.getInt(KEY_REVERB_LEVEL, 70)
 
         val defaultList = PRESETS[savedPreset] ?: PRESETS["Bass Boost"] ?: List(10) { 0f }
         val savedBands = mutableListOf<Float>()
@@ -111,6 +136,8 @@ object EqualizerEngine {
         _currentPreset.value = savedPreset
         _bassBoostPercent.value = savedBass.coerceIn(0, 100)
         _virtualizerPercent.value = savedVirt.coerceIn(0, 100)
+        _reverbPreset.value = if (REVERB_PRESETS.containsKey(savedReverbPreset)) savedReverbPreset else "None"
+        _reverbLevelPercent.value = savedReverbLevel.coerceIn(0, 100)
         _bandLevels.value = savedBands
 
         try {
@@ -178,6 +205,9 @@ object EqualizerEngine {
                 enabled = _isEnabled.value
             }
 
+            // Auxiliary PresetReverb must be created on session 0 (global aux mix) per Android AudioEffect spec
+            ensureAuxReverbInitialized()
+
             applyCurrentBandLevelsToHardware()
         } catch (e: Exception) {
             Log.w(TAG, "Audio effect binding failed on session $sessionId: ${e.message}")
@@ -200,6 +230,69 @@ object EqualizerEngine {
         virtualizer = null
     }
 
+    private fun ensureAuxReverbInitialized() {
+        try {
+            if (presetReverb == null) {
+                presetReverb = PresetReverb(0, 0)
+            }
+            val code = REVERB_PRESETS[_reverbPreset.value] ?: PresetReverb.PRESET_NONE
+            presetReverb?.apply {
+                preset = code
+                enabled = _isEnabled.value && code != PresetReverb.PRESET_NONE
+            }
+            applyAuxSendLevelToPlayer()
+        } catch (e: Exception) {
+            Log.w(TAG, "PresetReverb init failed: ${e.message}")
+        }
+    }
+
+    fun attachAuxReverb(mediaPlayer: MediaPlayer?) {
+        activeAuxPlayerRef = if (mediaPlayer != null) WeakReference(mediaPlayer) else null
+        if (mediaPlayer == null) return
+        ensureAuxReverbInitialized()
+        try {
+            val reverb = presetReverb ?: return
+            mediaPlayer.attachAuxEffect(reverb.id)
+            applyAuxSendLevelToPlayer()
+        } catch (e: Exception) {
+            Log.w(TAG, "attachAuxReverb failed: ${e.message}")
+        }
+    }
+
+    private fun applyAuxSendLevelToPlayer() {
+        val player = activeAuxPlayerRef?.get() ?: return
+        val code = REVERB_PRESETS[_reverbPreset.value] ?: PresetReverb.PRESET_NONE
+        val sendLevel = if (_isEnabled.value && code != PresetReverb.PRESET_NONE) {
+            (_reverbLevelPercent.value / 100f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        try {
+            player.setAuxEffectSendLevel(sendLevel)
+        } catch (ignored: Exception) {}
+    }
+
+    fun setReverbPreset(name: String) {
+        val code = REVERB_PRESETS[name] ?: return
+        _reverbPreset.value = name
+        prefs?.edit()?.putString(KEY_REVERB_PRESET, name)?.apply()
+        ensureAuxReverbInitialized()
+        try {
+            presetReverb?.preset = code
+            presetReverb?.enabled = _isEnabled.value && code != PresetReverb.PRESET_NONE
+        } catch (e: Exception) {
+            Log.w(TAG, "setReverbPreset failed: ${e.message}")
+        }
+        applyAuxSendLevelToPlayer()
+    }
+
+    fun setReverbLevel(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        _reverbLevelPercent.value = clamped
+        prefs?.edit()?.putInt(KEY_REVERB_LEVEL, clamped)?.apply()
+        applyAuxSendLevelToPlayer()
+    }
+
     fun toggleEnabled() {
         setEnabled(!_isEnabled.value)
     }
@@ -217,6 +310,9 @@ object EqualizerEngine {
             legacyEqualizer?.enabled = enabled
             bassBoost?.enabled = enabled
             virtualizer?.enabled = enabled
+            val reverbCode = REVERB_PRESETS[_reverbPreset.value] ?: PresetReverb.PRESET_NONE
+            presetReverb?.enabled = enabled && reverbCode != PresetReverb.PRESET_NONE
+            applyAuxSendLevelToPlayer()
         } catch (ignored: Exception) {}
     }
 

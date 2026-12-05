@@ -1,12 +1,19 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class
+)
 
 package com.videoguard.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -116,6 +123,8 @@ fun MusicLibraryScreen(
     var showSpotifyLoginDialog by remember { mutableStateOf(false) }
     var showSpotifyLogoutDialog by remember { mutableStateOf(false) }
     var showCloudBackupSheet by remember { mutableStateOf(false) }
+    var longPressedTrack by remember { mutableStateOf<Pair<VideoItem, List<VideoItem>>?>(null) }
+    val haptics = LocalHapticFeedback.current
     val backupState by com.videoguard.app.data.GoogleDriveBackupEngine.backupState.collectAsState()
 
     val likedPlaylist = playlists.find { it.id == "liked_videos" }
@@ -1023,7 +1032,13 @@ fun MusicLibraryScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(110.dp)
-                                        .clickable { onTrackSelected(track, listOf(track)) }
+                                        .combinedClickable(
+                                            onClick = { onTrackSelected(track, listOf(track)) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                longPressedTrack = track to history.take(12)
+                                            }
+                                        )
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -1085,7 +1100,13 @@ fun MusicLibraryScreen(
                                 Column(
                                     modifier = Modifier
                                         .width(120.dp)
-                                        .clickable { onTrackSelected(track, listOf(track)) }
+                                        .combinedClickable(
+                                            onClick = { onTrackSelected(track, listOf(track)) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                longPressedTrack = track to mfyItems
+                                            }
+                                        )
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -2046,6 +2067,16 @@ fun MusicLibraryScreen(
                 com.videoguard.app.ui.components.GoogleDriveBackupCard()
             }
         }
+    }
+
+    longPressedTrack?.let { (track, queue) ->
+        com.videoguard.app.ui.components.SongContextMenuSheet(
+            track = track,
+            contextQueue = queue,
+            onPlay = onTrackSelected,
+            onAlbumClick = onPlaylistClick,
+            onDismiss = { longPressedTrack = null }
+        )
     }
 }
 
