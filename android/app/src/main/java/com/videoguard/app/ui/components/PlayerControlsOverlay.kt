@@ -82,15 +82,24 @@ fun PlayerControlsOverlay(
             .fillMaxSize()
             .pointerInput(isFullscreen) {
                 if (!isFullscreen) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            if (dragAmount > 0f) {
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
                                 change.consume()
                                 onSwipeDownDelta?.invoke(dragAmount)
                             }
                         },
-                        onDragEnd = { onSwipeDownRelease?.invoke(0f) },
-                        onDragCancel = { onSwipeDownRelease?.invoke(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease?.invoke(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease?.invoke(0f)
+                        }
                     )
                 }
             }
@@ -229,14 +238,24 @@ fun PlayerControlsOverlay(
                         .align(Alignment.TopCenter)
                         .pointerInput(isFullscreen) {
                             if (!isFullscreen) {
+                                var dismissDragArmed = false
                                 detectVerticalDragGestures(
+                                    onDragStart = { dismissDragArmed = false },
                                     onVerticalDrag = { change, dragAmount ->
-                                        if (dragAmount > 0f) {
+                                        if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                                        if (dismissDragArmed) {
                                             change.consume()
                                             onSwipeDownDelta?.invoke(dragAmount)
                                         }
                                     },
-                                    onDragEnd = { onSwipeDownRelease?.invoke(0f) }
+                                    onDragEnd = {
+                                        dismissDragArmed = false
+                                        onSwipeDownRelease?.invoke(0f)
+                                    },
+                                    onDragCancel = {
+                                        dismissDragArmed = false
+                                        onSwipeDownRelease?.invoke(0f)
+                                    }
                                 )
                             }
                         }

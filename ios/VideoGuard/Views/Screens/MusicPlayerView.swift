@@ -296,12 +296,11 @@ struct MusicPlayerView: View {
             .gesture(
                 DragGesture(minimumDistance: 10)
                     .onChanged { value in
-                        if value.translation.height > 0 {
-                            if let cb = onSwipeDownDelta {
-                                cb(value.translation.height)
-                            } else {
-                                dragOffset = value.translation.height
-                            }
+                        let t = max(0, value.translation.height)
+                        if let cb = onSwipeDownDelta {
+                            cb(t)
+                        } else {
+                            dragOffset = t
                         }
                     }
                     .onEnded { value in

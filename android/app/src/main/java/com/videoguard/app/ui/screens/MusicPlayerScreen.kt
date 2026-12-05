@@ -480,13 +480,24 @@ fun MusicPlayerScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            onSwipeDownDelta(dragAmount)
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
+                                change.consume()
+                                onSwipeDownDelta(dragAmount)
+                            }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
         ) {
@@ -629,15 +640,24 @@ fun MusicPlayerScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            if (dragAmount > 0f) {
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
                                 change.consume()
                                 onSwipeDownDelta(dragAmount)
                             }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -752,15 +772,24 @@ fun MusicPlayerScreen(
                 .fillMaxWidth()
                 .weight(1f)
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            if (dragAmount > 0f) {
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
                                 change.consume()
                                 onSwipeDownDelta(dragAmount)
                             }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
         ) {
@@ -1171,15 +1200,24 @@ fun MusicPlayerScreen(
                     interactionSource = remember { MutableInteractionSource() }
                 ) {}
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            if (dragAmount > 0f) {
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
                                 change.consume()
                                 onSwipeDownDelta(dragAmount)
                             }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
                 .padding(horizontal = 24.dp, vertical = 2.dp),

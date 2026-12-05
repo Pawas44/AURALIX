@@ -200,14 +200,7 @@ fun YouTubeMusicScreen(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .background(if (isActiveSong) Color.White.copy(alpha = 0.09f) else Color.Transparent)
-                                            .combinedClickable(
-                                                onClick = { onTrackSelected(song, shelf.tracks) },
-                                                onLongClick = {
-                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    longPressedTrack = song to shelf.tracks
-                                                }
-                                            )
-                                            .padding(horizontal = if (isActiveSong) 8.dp else 0.dp, vertical = if (isActiveSong) 6.dp else 2.dp),
+                                            .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         com.videoguard.app.ui.components.DoubleTapLikeArtwork(
@@ -286,7 +279,11 @@ fun YouTubeMusicScreen(
 
                                         Spacer(modifier = Modifier.width(12.dp))
 
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { onTrackSelected(song, shelf.tracks) }
+                                        ) {
                                             Text(
                                                 text = song.title,
                                                 color = Color.White,

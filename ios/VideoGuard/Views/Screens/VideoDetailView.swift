@@ -240,9 +240,7 @@ struct VideoDetailView: View {
         .gesture(
             DragGesture(minimumDistance: 10)
                 .onChanged { value in
-                    if value.translation.height > 0 {
-                        dragOffset = value.translation.height
-                    }
+                    dragOffset = max(0, value.translation.height)
                 }
                 .onEnded { value in
                     if value.translation.height > 80 || value.predictedEndTranslation.height > 150 {

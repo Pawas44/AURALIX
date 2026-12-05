@@ -132,13 +132,24 @@ fun VideoDetailScreen(
                 .statusBarsPadding()
                 .aspectRatio(16f / 9f)
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            onSwipeDownDelta(dragAmount)
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
+                                change.consume()
+                                onSwipeDownDelta(dragAmount)
+                            }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
         )
@@ -148,13 +159,24 @@ fun VideoDetailScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(Unit) {
+                    var dismissDragArmed = false
                     detectVerticalDragGestures(
+                        onDragStart = { dismissDragArmed = false },
                         onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            onSwipeDownDelta(dragAmount)
+                            if (!dismissDragArmed && dragAmount > 0f) dismissDragArmed = true
+                            if (dismissDragArmed) {
+                                change.consume()
+                                onSwipeDownDelta(dragAmount)
+                            }
                         },
-                        onDragEnd = { onSwipeDownRelease(0f) },
-                        onDragCancel = { onSwipeDownRelease(0f) }
+                        onDragEnd = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        },
+                        onDragCancel = {
+                            dismissDragArmed = false
+                            onSwipeDownRelease(0f)
+                        }
                     )
                 }
                 .padding(top = 6.dp, bottom = 6.dp),
