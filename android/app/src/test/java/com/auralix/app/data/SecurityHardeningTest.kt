@@ -41,9 +41,12 @@ class SecurityHardeningTest {
             7f005000-7f006000 r-xp 00000000 00:00 0   [anon:gum-js-loop]
         """.trimIndent()
         val hits = IntegrityMonitor.findSuspiciousMapsTokens(hookedMaps)
-        assertTrue(hits.contains("frida"))
-        assertTrue(hits.contains("lspd"))
+        assertTrue(hits.contains("frida-agent"))
         assertTrue(hits.contains("gum-js-loop"))
+
+        val zygiskOnlyMaps = "7f008000-7f009000 r-xp 00000000 00:00 0   /data/adb/modules/zygisk.so"
+        assertTrue(IntegrityMonitor.findSuspiciousMapsTokens(zygiskOnlyMaps).isEmpty())
+        assertTrue(IntegrityMonitor.findEnvironmentRiskTokens(zygiskOnlyMaps).contains("zygisk"))
     }
 
     @Test

@@ -38,13 +38,13 @@ object DeviceKeyManager {
         ).joinToString("|")
     }
 
-    private fun getOrCreateKeyPair(): KeyPair {
+    private fun generateFreshKeyPair(): KeyPair {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existingPrivate = ks.getKey(KEY_ALIAS, null) as? PrivateKey
-        val existingCert = ks.getCertificate(KEY_ALIAS)
-        if (existingPrivate != null && existingCert != null) {
-            return KeyPair(existingCert.publicKey, existingPrivate)
-        }
+        try {
+            if (ks.containsAlias(KEY_ALIAS)) {
+                ks.deleteEntry(KEY_ALIAS)
+            }
+        } catch (_: Exception) {}
 
         val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
@@ -56,6 +56,16 @@ object DeviceKeyManager {
             .build()
         kpg.initialize(spec)
         return kpg.generateKeyPair()
+    }
+
+    private fun getOrCreateKeyPair(): KeyPair {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existingPrivate = ks.getKey(KEY_ALIAS, null) as? PrivateKey
+        val existingCert = ks.getCertificate(KEY_ALIAS)
+        if (existingPrivate != null && existingCert != null) {
+            return KeyPair(existingCert.publicKey, existingPrivate)
+        }
+        return generateFreshKeyPair()
     }
 
     fun getPublicKeySpkiBase64(): String {
@@ -76,7 +86,17 @@ object DeviceKeyManager {
             }
             Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
         } catch (_: Exception) {
-            ""
+            // If Keystore entry was invalidated by OS/lockscreen change, regenerate cleanly once
+            try {
+                val kp = generateFreshKeyPair()
+                val sig = Signature.getInstance("SHA256withECDSA").apply {
+                    initSign(kp.private)
+                    update(payload.toByteArray(Charsets.UTF_8))
+                }
+                Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
+            } catch (_: Exception) {
+                ""
+            }
         }
     }
 }

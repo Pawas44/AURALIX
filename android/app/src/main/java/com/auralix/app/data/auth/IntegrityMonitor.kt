@@ -22,7 +22,7 @@ data class IntegrityAssessment(
 
 /**
  * Multi-layered anti-tampering and runtime instrumentation detector.
- * Distinguishes active attack/repackaging from benign rooted environments.
+ * Evaluates active attack signatures without blocking clean or ordinary rooted devices unnecessarily.
  */
 object IntegrityMonitor {
 
@@ -30,21 +30,22 @@ object IntegrityMonitor {
     const val EXPECTED_SIGNATURE_SHA256 =
         "D7FBA75A6D995D7C6971F8C6ED661815CF2AD21E018C9FC746BE082392A1B3E4"
 
-    private val SUSPICIOUS_MAP_TOKENS = listOf(
-        "frida",
+    // High-confidence active instrumentation modules mapped in process memory
+    private val ACTIVE_INSTRUMENTATION_TOKENS = listOf(
         "frida-agent",
         "frida-gadget",
         "gum-js-loop",
         "re.frida.server",
-        "xposed",
-        "lsposed",
-        "lspd",
-        "edxp",
-        "edxposed",
-        "riru",
+        "memfd:frida"
+    )
+
+    // Root/module frameworks recorded as risk signals unless active app hooking is also present
+    private val ENVIRONMENT_RISK_TOKENS = listOf(
         "zygisk",
-        "substrate",
-        "cydia"
+        "riru",
+        "lsposed",
+        "edxposed",
+        "xposed"
     )
 
     private val SUSPICIOUS_STACK_CLASSES = listOf(
@@ -69,15 +70,26 @@ object IntegrityMonitor {
         val found = mutableSetOf<String>()
         for (rawLine in mapsContent.lineSequence()) {
             val lower = rawLine.lowercase()
-            for (token in SUSPICIOUS_MAP_TOKENS) {
+            for (token in ACTIVE_INSTRUMENTATION_TOKENS) {
                 if (lower.contains(token)) {
                     found.add(token)
                 }
             }
-            if ((lower.contains("/data/local/tmp/") && lower.contains(".so")) ||
-                lower.contains("memfd:frida")
-            ) {
-                found.add("injected_so")
+            if (lower.contains("/data/local/tmp/") && lower.contains("frida") && lower.contains(".so")) {
+                found.add("injected_frida_so")
+            }
+        }
+        return found.toList()
+    }
+
+    internal fun findEnvironmentRiskTokens(mapsContent: String): List<String> {
+        val found = mutableSetOf<String>()
+        for (rawLine in mapsContent.lineSequence()) {
+            val lower = rawLine.lowercase()
+            for (token in ENVIRONMENT_RISK_TOKENS) {
+                if (lower.contains(token)) {
+                    found.add(token)
+                }
             }
         }
         return found.toList()
@@ -113,9 +125,9 @@ object IntegrityMonitor {
         val actualPkg = context.packageName
         var certHex = ""
 
-        // 1. Package identity check (prevents package renaming / dual-app clones)
+        // 1. Package identity verification
         if (actualPkg != EXPECTED_PACKAGE_NAME) {
-            critical.add("package_mismatch")
+            critical.add("PACKAGE_MISMATCH")
         }
 
         // 2. Signing certificate SHA-256 verification
@@ -126,7 +138,7 @@ object IntegrityMonitor {
                 when {
                     signingInfo == null -> null
                     signingInfo.hasMultipleSigners() -> {
-                        critical.add("unexpected_multi_signer")
+                        critical.add("MULTI_SIGNER")
                         signingInfo.apkContentsSigners
                     }
                     else -> signingInfo.signingCertificateHistory
@@ -137,7 +149,7 @@ object IntegrityMonitor {
             }
 
             if (signatures.isNullOrEmpty()) {
-                critical.add("missing_signature")
+                critical.add("MISSING_SIGNATURE")
             } else {
                 var matchedExpected = false
                 for (sig in signatures) {
@@ -150,42 +162,39 @@ object IntegrityMonitor {
                     }
                 }
                 if (!matchedExpected) {
-                    critical.add("invalid_signing_cert")
+                    critical.add("INVALID_SIGNING_CERT")
                 }
             }
         } catch (_: Exception) {
-            critical.add("signature_read_error")
+            critical.add("SIGNATURE_READ_ERROR")
         }
 
-        // 3. Base APK & DEX path sanity
+        // 3. Base APK source path sanity (risk signal if OEM SELinux hides File stat)
         try {
             val sourceDir = context.applicationInfo.sourceDir.orEmpty()
-            val apkFile = File(sourceDir)
-            if (sourceDir.isBlank() || !apkFile.exists() || apkFile.length() < 1024L) {
-                critical.add("invalid_apk_source")
-            } else if (
-                !sourceDir.startsWith("/data/app/") &&
-                !sourceDir.startsWith("/system/") &&
-                !sourceDir.startsWith("/product/") &&
-                !sourceDir.startsWith("/vendor/")
-            ) {
-                risks.add("nonstandard_install_path")
+            if (sourceDir.isBlank()) {
+                critical.add("INVALID_APK_SOURCE")
+            } else {
+                val apkFile = File(sourceDir)
+                if (!apkFile.exists() || apkFile.length() < 1024L) {
+                    risks.add("nonstandard_apk_stat")
+                }
             }
         } catch (_: Exception) {
             risks.add("apk_source_unreadable")
         }
 
-        // 4. Release debuggable flag verification (only in non-debug builds)
+        // 4. Release debuggable flag verification (only in release builds)
         if (!BuildConfig.DEBUG) {
             val debuggable = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
             if (debuggable) {
-                critical.add("release_flag_debuggable")
+                critical.add("RELEASE_DEBUGGABLE")
             }
         }
 
         // 5. Debugger / TracerPid detection
         if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) {
-            critical.add("java_debugger_attached")
+            critical.add("JAVA_DEBUGGER")
         }
 
         try {
@@ -193,42 +202,47 @@ object IntegrityMonitor {
             if (statusFile.exists()) {
                 val tracerPid = parseTracerPidFromStatus(statusFile.readText())
                 if (tracerPid > 0) {
-                    critical.add("native_tracer_attached")
+                    critical.add("NATIVE_TRACER")
                 }
             }
         } catch (_: Exception) {}
 
-        // 6. Memory maps, ClassLoader, & stack-trace instrumentation inspection
+        // 6. Active Frida/memory hook & Java call-stack hook inspection
         try {
             val mapsFile = File("/proc/${Process.myPid()}/maps")
             if (mapsFile.exists()) {
-                val hits = mutableSetOf<String>()
+                val activeHits = mutableSetOf<String>()
+                val envHits = mutableSetOf<String>()
                 BufferedReader(FileReader(mapsFile)).use { reader ->
                     var line: String?
                     while (reader.readLine().also { line = it } != null) {
                         val content = line ?: continue
-                        hits.addAll(findSuspiciousMapsTokens(content))
+                        activeHits.addAll(findSuspiciousMapsTokens(content))
+                        envHits.addAll(findEnvironmentRiskTokens(content))
                     }
                 }
-                if (hits.isNotEmpty()) {
-                    critical.add("runtime_hook_library:${hits.first()}")
+                if (activeHits.isNotEmpty()) {
+                    critical.add("ACTIVE_INSTRUMENTATION")
+                }
+                if (envHits.isNotEmpty()) {
+                    risks.addAll(envHits)
                 }
             }
         } catch (_: Exception) {}
 
-        // Stack-trace hook frame scan
+        // Stack-trace hook frame scan (catches active Xposed/LSPosed/Substrate/Frida hooks targeting this process)
         try {
             val stack = Throwable().stackTrace
             for (frame in stack) {
                 val cls = frame.className.lowercase()
                 if (SUSPICIOUS_STACK_CLASSES.any { cls.contains(it) }) {
-                    critical.add("hook_stack_frame")
+                    critical.add("HOOK_STACK_FRAME")
                     break
                 }
             }
         } catch (_: Exception) {}
 
-        // Known Frida artifacts on disk
+        // Known Frida agent binaries on disk
         val suspiciousBinaries = arrayOf(
             "/data/local/tmp/frida-server",
             "/data/local/tmp/re.frida.server",
@@ -239,13 +253,13 @@ object IntegrityMonitor {
         for (path in suspiciousBinaries) {
             try {
                 if (File(path).exists()) {
-                    critical.add("frida_binary_present")
+                    critical.add("FRIDA_BINARY")
                     break
                 }
             } catch (_: Exception) {}
         }
 
-        // 7. Nuanced root risk signals (does NOT trigger critical failure alone to avoid false positives)
+        // 7. Root presence recorded as informational risk signal only (no false-positive block)
         val rootPaths = arrayOf("/system/bin/su", "/system/xbin/su", "/sbin/su", "/data/adb/magisk")
         for (path in rootPaths) {
             try {

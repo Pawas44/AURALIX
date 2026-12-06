@@ -243,7 +243,7 @@ object AuthRemoteDataSource {
                     mandatoryUpdate = optionalUpdate
                 )
             } else if (code in setOf("INTEGRITY_FAILED", "DEVICE_PROOF_INVALID", "PLAY_INTEGRITY_FAILED", "PLAY_INTEGRITY_REQUIRED")) {
-                RemoteLoginResponse.SecurityRejected(mapServerErrorMessage(message))
+                RemoteLoginResponse.SecurityRejected("${mapServerErrorMessage(message)} [$code]")
             } else {
                 RemoteLoginResponse.Failure(mapServerErrorMessage(message))
             }

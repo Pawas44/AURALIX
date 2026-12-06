@@ -1,10 +1,30 @@
 package com.auralix.app.ui.screens
 
-import androidx.compose.animation.*
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -12,11 +32,33 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,14 +68,31 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auralix.app.BuildConfig
 import com.auralix.app.data.AuthManager
+
+private val BgObsidian = Color(0xFF08090D)
+private val CardDark = Color(0xFF101116)
+private val PanelSurface = Color(0xFF12131B)
+private val InputSurface = Color(0xFF191B26)
+private val ChipSurface = Color(0xFF171923)
+private val CrimsonPrimary = Color(0xFFC81D4E)
+private val CrimsonLight = Color(0xFFF43F5E)
+private val CrimsonDark = Color(0xFF9F1239)
+private val MutedSlate = Color(0xFF8E93A6)
+private val OnlineGreen = Color(0xFF22C55E)
 
 @Composable
 fun LoginScreen() {
@@ -54,30 +113,28 @@ fun LoginScreen() {
         }
     }
 
+    val deviceModel = remember { "${Build.MANUFACTURER} ${Build.MODEL}".trim() }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF07070C))
+            .background(BgObsidian)
     ) {
-        // Soft Purple Ambient Radial Background
+        // Top Crimson Smart-Access Radial Ambient Glow
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-
-            // Top-center subtle purple glow
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF8B5CF6).copy(alpha = 0.12f), Color.Transparent),
-                    center = Offset(w * 0.5f, h * 0.15f),
-                    radius = w * 0.8f
+                    colors = listOf(CrimsonPrimary.copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(w * 0.5f, h * 0.08f),
+                    radius = w * 0.85f
                 )
             )
-
-            // Bottom-right subtle violet accent
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFF6D28D9).copy(alpha = 0.08f), Color.Transparent),
-                    center = Offset(w * 0.85f, h * 0.85f),
+                    colors = listOf(CrimsonDark.copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(w * 0.85f, h * 0.9f),
                     radius = w * 0.7f
                 )
             )
@@ -90,289 +147,454 @@ fun LoginScreen() {
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Brand Logo Row: 3-Node Connected Molecule Icon + Brand Name
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                // Connected Molecule Icon (Purple Gradient)
-                Canvas(modifier = Modifier.size(24.dp)) {
-                    val p1 = Offset(size.width * 0.25f, size.height * 0.35f)
-                    val p2 = Offset(size.width * 0.75f, size.height * 0.35f)
-                    val p3 = Offset(size.width * 0.50f, size.height * 0.80f)
-
-                    val lineBrush = Brush.linearGradient(listOf(Color(0xFFC084FC), Color(0xFF8B5CF6)))
-                    drawLine(lineBrush, p1, p2, strokeWidth = 2.5.dp.toPx())
-                    drawLine(lineBrush, p1, p3, strokeWidth = 2.5.dp.toPx())
-                    drawLine(lineBrush, p2, p3, strokeWidth = 2.5.dp.toPx())
-
-                    drawCircle(Color(0xFFC084FC), radius = 3.5.dp.toPx(), center = p1)
-                    drawCircle(Color(0xFFA855F7), radius = 3.5.dp.toPx(), center = p2)
-                    drawCircle(Color(0xFF8B5CF6), radius = 4.dp.toPx(), center = p3)
-                }
-
-                Spacer(modifier = Modifier.width(10.dp))
-
-                Text(
-                    text = "AURALIX",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.8.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            // Main Heading: "Welcome to AURALIX"
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "Welcome to ",
-                    color = Color.White,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "AURALIX",
-                    color = Color(0xFFA855F7),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            // Main Card (Black and Purple Theme, Figma Style)
+            // Smart-Access Crimson Dialog Shell (Auralix x FindexAuth)
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F101A)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF23223A))
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = CardDark),
+                border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.12f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(22.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Sign In",
-                        color = Color.White,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Text(
-                        text = "Enter your username & password to continue",
-                        color = Color(0xFF8C92A8),
-                        fontSize = 12.5.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    // Field 1: Username
-                    Text(
-                        text = "Username",
-                        color = Color(0xFFD1D5DB),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Spacer(modifier = Modifier.height(7.dp))
-
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = {
-                            username = it
-                            if (errorMessage != null) AuthManager.clearError()
-                        },
-                        placeholder = {
-                            Text(
-                                "Enter your username",
-                                color = Color(0xFF4B4F63),
-                                fontSize = 14.sp
-                            )
-                        },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFFA855F7),
-                            unfocusedBorderColor = Color(0xFF26253E),
-                            focusedContainerColor = Color(0xFF090A12),
-                            unfocusedContainerColor = Color(0xFF090A12),
-                            cursorColor = Color(0xFFA855F7)
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Text,
-                            imeAction = ImeAction.Next
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Field 2: Password
-                    Text(
-                        text = "Password",
-                        color = Color(0xFFD1D5DB),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-
-                    Spacer(modifier = Modifier.height(7.dp))
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = {
-                            password = it
-                            if (errorMessage != null) AuthManager.clearError()
-                        },
-                        placeholder = {
-                            Text(
-                                "••••••••",
-                                color = Color(0xFF4B4F63),
-                                fontSize = 14.sp
-                            )
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                    contentDescription = "Toggle password visibility",
-                                    tint = Color(0xFF7E849E)
+                    // Hero Banner Card
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(156.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(
+                                        Color(0xFF2B0E1A),
+                                        Color(0xFF17101A),
+                                        Color(0xFF0E0F16)
+                                    )
                                 )
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedBorderColor = Color(0xFFA855F7),
-                            unfocusedBorderColor = Color(0xFF26253E),
-                            focusedContainerColor = Color(0xFF090A12),
-                            unfocusedContainerColor = Color(0xFF090A12),
-                            cursorColor = Color(0xFFA855F7)
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { submitLogin() }
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // Error Message Banner (if any error occurs)
-                    AnimatedVisibility(
-                        visible = !errorMessage.isNullOrBlank(),
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
+                            )
+                            .border(1.dp, CrimsonLight.copy(alpha = 0.30f), RoundedCornerShape(20.dp))
+                            .padding(14.dp)
                     ) {
-                        errorMessage?.let { msg ->
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            // Top status row inside hero banner
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 14.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF2B1220))
-                                    .border(1.dp, Color(0xFFFF5252).copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                    .padding(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.ErrorOutline,
-                                    contentDescription = "Error",
-                                    tint = Color(0xFFFF5252),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            Brush.linearGradient(listOf(CrimsonPrimary, CrimsonDark))
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Fingerprint,
+                                        contentDescription = "Findex Security",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = Color(0xB8141218),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(OnlineGreen)
+                                        )
+                                        Text(
+                                            text = "FINDEX • SMART ACCESS",
+                                            color = Color.White,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.8.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Hero Headline
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text(
-                                    text = msg,
-                                    color = Color(0xFFFFC5C5),
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.weight(1f)
+                                    text = buildAnnotatedString {
+                                        append("AURALIX ")
+                                        withStyle(SpanStyle(color = CrimsonLight)) {
+                                            append("ACCESS")
+                                        }
+                                    },
+                                    color = Color.White,
+                                    fontSize = 21.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.4.sp
+                                )
+                                Text(
+                                    text = "Hardware-bound authentication via FindexAuth",
+                                    color = Color(0xFFE2E8F0).copy(alpha = 0.85f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(24.dp))
+                    // Device & Build Chip Row (Crimson Smart Access style)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = ChipSurface,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VerifiedUser,
+                                    contentDescription = null,
+                                    tint = CrimsonLight,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "v${BuildConfig.APP_VERSION_NAME}",
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
 
-                    // Solid Purple Gradient Button ("Log In")
-                    Button(
-                        onClick = { submitLogin() },
-                        enabled = !isLoading && username.isNotBlank() && password.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.Transparent,
-                            disabledContainerColor = Color(0xFF3B2E60).copy(alpha = 0.4f)
-                        ),
-                        contentPadding = PaddingValues(),
-                        shape = RoundedCornerShape(14.dp),
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp),
+                            color = ChipSurface,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PhoneAndroid,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = deviceModel,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Inner Dark Form Surface
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (!isLoading && username.isNotBlank() && password.isNotBlank()) {
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0xFFA855F7),
-                                            Color(0xFF7C3AED),
-                                            Color(0xFF6366F1)
-                                        )
-                                    )
-                                } else {
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            Color(0xFF2B2244),
-                                            Color(0xFF241C38)
-                                        )
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(PanelSurface)
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = "USER ID / KEY",
+                            color = MutedSlate,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.9.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = {
+                                username = it
+                                if (errorMessage != null) AuthManager.clearError()
+                            },
+                            placeholder = {
+                                Text(
+                                    "Enter your username",
+                                    color = MutedSlate.copy(alpha = 0.65f),
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(CrimsonLight.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = CrimsonLight,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            )
+                            },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = CrimsonLight,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                                focusedContainerColor = InputSurface,
+                                unfocusedContainerColor = InputSurface,
+                                cursorColor = CrimsonLight
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Text(
+                            text = "ACCESS PASSWORD",
+                            color = MutedSlate,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.9.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                if (errorMessage != null) AuthManager.clearError()
+                            },
+                            placeholder = {
+                                Text(
+                                    "••••••••",
+                                    color = MutedSlate.copy(alpha = 0.65f),
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(CrimsonLight.copy(alpha = 0.15f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lock,
+                                        contentDescription = null,
+                                        tint = CrimsonLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = "Toggle password visibility",
+                                        tint = MutedSlate
+                                    )
+                                }
+                            },
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = CrimsonLight,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                                focusedContainerColor = InputSurface,
+                                unfocusedContainerColor = InputSurface,
+                                cursorColor = CrimsonLight
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { submitLogin() }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        AnimatedVisibility(
+                            visible = !errorMessage.isNullOrBlank(),
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically()
+                        ) {
+                            errorMessage?.let { msg ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0x24FF4757))
+                                        .border(1.dp, Color(0x66FF4757), RoundedCornerShape(12.dp))
+                                        .padding(11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = "Error",
+                                        tint = Color(0xFFFF6B81),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = msg,
+                                        color = Color(0xFFFFB8C0),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        val canSubmit = !isLoading && username.isNotBlank() && password.isNotBlank()
+                        Button(
+                            onClick = { submitLogin() },
+                            enabled = canSubmit,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent
+                            ),
+                            contentPadding = PaddingValues(),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(
+                                    if (canSubmit) {
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFFD91E53), CrimsonPrimary, CrimsonDark)
+                                        )
+                                    } else {
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xFF281A24), Color(0xFF1B141B))
+                                        )
+                                    }
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (canSubmit) CrimsonLight.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f),
+                                    shape = RoundedCornerShape(24.dp)
+                                )
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "VERIFYING ACCESS...",
+                                    color = Color.White,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.9.sp
+                                )
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "VERIFY & LOG IN",
+                                        color = if (canSubmit) Color.White else MutedSlate,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Black,
+                                        letterSpacing = 1.sp
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowForward,
+                                        contentDescription = null,
+                                        tint = if (canSubmit) Color.White else MutedSlate,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Bottom FINDEXAUTH Trust Pill
+                    Surface(
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFF18141C),
+                        border = BorderStroke(1.dp, CrimsonLight.copy(alpha = 0.3f))
                     ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                color = Color.White,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(20.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shield,
+                                contentDescription = null,
+                                tint = CrimsonLight,
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
                             Text(
-                                text = "Logging in...",
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            Text(
-                                text = "Log In",
-                                color = if (username.isNotBlank() && password.isNotBlank()) Color.White else Color(0xFF88849E),
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "FINDEXAUTH • AURALIX SECURED",
+                                color = CrimsonLight,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
                             )
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(28.dp))
         }
     }
 }

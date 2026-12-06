@@ -62,11 +62,12 @@ object AuthRepositoryImpl : AuthRepository {
         sessionToken: String = _currentUser.value?.sessionToken.orEmpty()
     ) {
         val versionCode = AuthLocalDataSource.getInstalledVersionCode(context)
+        val codeTag = assessment.criticalViolations.firstOrNull() ?: "INTEGRITY_CHECK"
         AuthLocalDataSource.clearSession(context)
         _currentUser.value = null
         _isLoggedIn.value = false
         _securityViolation.value =
-            "Security verification failed. Please install the official untouched AURALIX release."
+            "Security verification failed [$codeTag]. Please install the official untouched AURALIX release."
 
         CoroutineScope(Dispatchers.IO).launch {
             AuthRemoteDataSource.reportSecurityEvent(
