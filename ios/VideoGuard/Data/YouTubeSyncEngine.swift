@@ -666,9 +666,10 @@ class YouTubeSyncEngine: ObservableObject {
             ]) {
                 var ytMusicPls: [UserPlaylist] = []
                 Self.extractPlaylistsRecursively(musicPlResp, into: &ytMusicPls)
-                for var pl in ytMusicPls {
-                    pl.iconType = "music_playlist"
-                    playlists.append(pl)
+                for pl in ytMusicPls {
+                    var tagged = pl
+                    tagged.iconType = "music_playlist"
+                    playlists.append(tagged)
                 }
             }
 
@@ -1602,9 +1603,14 @@ class YouTubeSyncEngine: ObservableObject {
             if !parts.isEmpty { artist = parts.joined(separator: ", ") }
         }
 
-        var mvType = ((((item["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any])?["musicVideoType"] as? String ?? ""
+        let navWatch = (item["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
+        let navConfigs = (navWatch?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any]
+        var mvType = (navConfigs?["musicVideoType"] as? String) ?? ""
         if mvType.isEmpty {
-            mvType = (((((((item["thumbnailOverlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any]?["musicVideoType"] as? String ?? ""
+            let playBtn = ((item["thumbnailOverlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any]
+            let playWatch = ((playBtn?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any]
+            let overlayConfigs = (playWatch?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any]
+            mvType = (overlayConfigs?["musicVideoType"] as? String) ?? ""
         }
 
         var thumb = "https://img.youtube.com/vi/\(vid)/hqdefault.jpg"
