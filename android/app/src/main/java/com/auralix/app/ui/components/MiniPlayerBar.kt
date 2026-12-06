@@ -59,12 +59,12 @@ fun MiniPlayerBar(
     }
 
     val isMusic = currentMode == AppMode.YOUTUBE_MUSIC
-    val charcoalSurface = Color(0xFF212121)
+    val charcoalSurface = Color(0xC8171820)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+            .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
             .background(charcoalSurface)
             .clickable(onClick = onExpand)
     ) {

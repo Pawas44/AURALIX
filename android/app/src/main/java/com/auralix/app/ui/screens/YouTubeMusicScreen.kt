@@ -88,17 +88,25 @@ fun YouTubeMusicScreen(
     var isRefreshing by remember { mutableStateOf(false) }
     val currentTrack by com.auralix.app.service.PlaybackController.currentTrack.collectAsState()
     val isPlayerPlaying by com.auralix.app.service.PlaybackController.isPlaying.collectAsState()
-    val albumsList = remember(userPlaylists.size, userHistory.size) { AlbumDataRepository.getAllAlbums() }
+    val albumsList = remember(userPlaylists.size) { AlbumDataRepository.getAllAlbums() }
+    val accountKey = "${currentAccount?.id.orEmpty()}:$isSpotifyConnected"
 
-    // Initial load and updates on user history or Google/Spotify connection (concurrent for fast startup)
-    LaunchedEffect(userHistory.size, userPlaylists.size, isSpotifyConnected, currentAccount?.id) {
-        if (isSpotifyConnected && spotifyTasteTracks.isEmpty()) {
-            coroutineScope.launch { SpotifyConnectEngine.syncAll() }
+    // Initial load ONLY on cold app launch or when signed-in Google/Spotify account actually changes.
+    // Never reload when switching tabs (Search/Jam/Library -> Home) or when playing/liking a song.
+    LaunchedEffect(accountKey) {
+        if (!RecommendationEngine.needsInitialHomeLoad(accountKey)) {
+            return@LaunchedEffect
         }
         isRefreshing = true
-        coroutineScope.launch { YouTubeSyncEngine.fetchMusicHomeFeed(null) }
-        coroutineScope.launch {
+        try {
+            if (isSpotifyConnected && spotifyTasteTracks.isEmpty()) {
+                coroutineScope.launch { SpotifyConnectEngine.syncAll() }
+            }
+            val homeJob = coroutineScope.launch { YouTubeSyncEngine.fetchMusicHomeFeed(null) }
             RecommendationEngine.refreshHomeFeed(null, forceRefresh = isSpotifyConnected || currentAccount != null)
+            homeJob.join()
+            RecommendationEngine.markInitialHomeLoaded(accountKey)
+        } finally {
             isRefreshing = false
         }
     }

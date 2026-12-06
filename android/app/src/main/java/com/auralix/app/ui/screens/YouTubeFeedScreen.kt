@@ -75,8 +75,12 @@ fun YouTubeFeedScreen(
         }
     }
 
-    // Initial load / category change
-    LaunchedEffect(selectedCategory, currentAccount) {
+    // Initial load on cold launch or category change; skip re-fetching on tab switches when feed already exists
+    LaunchedEffect(selectedCategory, currentAccount?.id) {
+        if (selectedCategory == "All" && synchronizedFeed.isNotEmpty()) {
+            feedVideos = synchronizedFeed
+            return@LaunchedEffect
+        }
         isLoadingFeed = true
         val online = com.auralix.app.data.YouTubeSyncEngine.fetchHomeFeed(selectedCategory)
         if (online.isNotEmpty()) {

@@ -99,6 +99,7 @@ fun MusicPlayerScreen(
     onSwipeDownRelease: (Float) -> Unit = {},
     onChannelClick: ((VideoItem) -> Unit)? = null,
     onAlbumClick: ((com.auralix.app.model.UserPlaylist) -> Unit)? = null,
+    backdropAlpha: Float = 1f,
     modifier: Modifier = Modifier,
     playerViewModel: MusicPlayerViewModel = viewModel()
 ) {
@@ -340,14 +341,15 @@ fun MusicPlayerScreen(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() }
             ) {}
-            .background(Color(0xFF050608))
+            .background(Color(0xFF050608).copy(alpha = backdropAlpha.coerceIn(0f, 1f)))
             .drawBehind {
+                val bgA = backdropAlpha.coerceIn(0f, 1f)
                 // 1. Base deep ambient gradient
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to dynamicDeep.copy(alpha = 0.85f),
-                        0.55f to Color(0xFF07080B),
-                        1.0f to Color(0xFF040507)
+                        0.0f to dynamicDeep.copy(alpha = 0.85f * bgA),
+                        0.55f to Color(0xFF07080B).copy(alpha = 0.92f * bgA),
+                        1.0f to Color(0xFF040507).copy(alpha = bgA)
                     )
                 )
 
@@ -357,8 +359,8 @@ fun MusicPlayerScreen(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            dynamicPrimary.copy(alpha = 0.72f),
-                            dynamicSecondary.copy(alpha = 0.40f),
+                            dynamicPrimary.copy(alpha = 0.72f * bgA),
+                            dynamicSecondary.copy(alpha = 0.40f * bgA),
                             Color.Transparent
                         ),
                         center = auraCenter,
@@ -374,7 +376,7 @@ fun MusicPlayerScreen(
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            dynamicSecondary.copy(alpha = 0.30f),
+                            dynamicSecondary.copy(alpha = 0.30f * bgA),
                             Color.Transparent
                         ),
                         center = bottomCenter,
@@ -387,10 +389,10 @@ fun MusicPlayerScreen(
                 // 4. Smooth filmic vignette overlay for crisp contrast and glass readability
                 drawRect(
                     brush = Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.30f),
+                        0.0f to Color.Black.copy(alpha = 0.30f * bgA),
                         0.40f to Color.Transparent,
-                        0.78f to Color.Black.copy(alpha = 0.55f),
-                        1.0f to Color(0xFF040507).copy(alpha = 0.98f)
+                        0.78f to Color.Black.copy(alpha = 0.55f * bgA),
+                        1.0f to Color(0xFF040507).copy(alpha = 0.98f * bgA)
                     )
                 )
             }

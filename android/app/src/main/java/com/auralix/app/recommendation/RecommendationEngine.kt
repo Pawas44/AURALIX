@@ -49,6 +49,21 @@ object RecommendationEngine {
 
     private var isInitialized = false
 
+    @Volatile
+    private var hasCompletedInitialHomeLoad = false
+
+    @Volatile
+    private var lastLoadedAccountKey: String? = null
+
+    fun needsInitialHomeLoad(accountKey: String): Boolean {
+        return !hasCompletedInitialHomeLoad || lastLoadedAccountKey != accountKey
+    }
+
+    fun markInitialHomeLoaded(accountKey: String) {
+        hasCompletedInitialHomeLoad = true
+        lastLoadedAccountKey = accountKey
+    }
+
     fun init(context: Context) {
         if (isInitialized) return
         isInitialized = true
@@ -526,6 +541,7 @@ object RecommendationEngine {
             )
 
             _feedState.value = finalFeed
+            hasCompletedInitialHomeLoad = true
             finalFeed
         }
 

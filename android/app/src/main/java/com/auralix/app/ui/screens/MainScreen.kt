@@ -34,6 +34,7 @@ import android.app.Activity
 import android.content.pm.ActivityInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -372,227 +373,244 @@ fun MainScreen() {
                 )
             }
 
-            // Main Content Area (Weight 1f)
+            // Main Content Area (Weight 1f) with preserved per-tab state & overlaid translucent MiniPlayer
+            val saveableStateHolder = rememberSaveableStateHolder()
+            val tabContentKey = when {
+                activePlaylist != null -> "playlist_${activePlaylist.id}"
+                activeChannelVideo != null -> "channel_${activeChannelVideo.id}"
+                isSearchActive -> "search_${appMode.name}"
+                isJamActive -> "jam"
+                isSupportActive -> "support"
+                isLibraryActive -> "library_overlay"
+                appMode == AppMode.YOUTUBE && selectedYTTab == YouTubeTab.YOU -> "yt_you"
+                appMode == AppMode.YOUTUBE -> "yt_home"
+                selectedMusicTab == YouTubeMusicTab.LIBRARY -> "music_library"
+                else -> "music_home"
+            }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                when {
-                    activePlaylist != null -> {
-                        PlaylistDetailScreen(
-                            playlistId = activePlaylist.id,
-                            initialPlaylist = activePlaylist,
-                            onBack = {
-                                navController.closePlaylist()
-                            },
-                            onVideoSelected = { video, queue ->
-                                try {
-                                    navController.clearReopenPlayerFlag()
+                saveableStateHolder.SaveableStateProvider(key = tabContentKey) {
+                    when {
+                        activePlaylist != null -> {
+                            PlaylistDetailScreen(
+                                playlistId = activePlaylist.id,
+                                initialPlaylist = activePlaylist,
+                                onBack = {
+                                    navController.closePlaylist()
+                                },
+                                onVideoSelected = { video, queue ->
+                                    try {
+                                        navController.clearReopenPlayerFlag()
+                                        PlaybackController.playTrack(video, queue)
+                                        navController.setPlayerExpanded(true)
+                                    } catch (e: Exception) {
+                                        android.util.Log.e("MainScreen", "Error playing track", e)
+                                    }
+                                },
+                                onAlbumClick = { albumPlaylist ->
+                                    navController.openPlaylist(albumPlaylist)
+                                }
+                            )
+                        }
+                        activeChannelVideo != null -> {
+                            ChannelScreen(
+                                channelName = activeChannelVideo.channelName,
+                                channelAvatarUrl = activeChannelVideo.channelAvatarUrl,
+                                subscriberCount = activeChannelVideo.subscriberCount,
+                                onBack = { navController.closeChannel() },
+                                onVideoSelected = { video, queue ->
                                     PlaybackController.playTrack(video, queue)
                                     navController.setPlayerExpanded(true)
-                                } catch (e: Exception) {
-                                    android.util.Log.e("MainScreen", "Error playing track", e)
+                                },
+                                onPlaylistClick = { playlist ->
+                                    navController.openPlaylist(playlist)
                                 }
-                            },
-                            onAlbumClick = { albumPlaylist ->
-                                navController.openPlaylist(albumPlaylist)
-                            }
-                        )
-                    }
-                    activeChannelVideo != null -> {
-                        ChannelScreen(
-                            channelName = activeChannelVideo.channelName,
-                            channelAvatarUrl = activeChannelVideo.channelAvatarUrl,
-                            subscriberCount = activeChannelVideo.subscriberCount,
-                            onBack = { navController.closeChannel() },
-                            onVideoSelected = { video, queue ->
-                                PlaybackController.playTrack(video, queue)
-                                navController.setPlayerExpanded(true)
-                            },
-                            onPlaylistClick = { playlist ->
-                                navController.openPlaylist(playlist)
-                            }
-                        )
-                    }
-                    isSearchActive -> {
-                        SearchScreen(
-                            currentMode = appMode,
-                            onBack = { navController.setSearchActive(false) },
-                            onVideoSelected = { video, queue ->
-                                PlaybackController.playTrack(video, queue)
-                                navController.setPlayerExpanded(true)
-                            },
-                            onPlaylistClick = { pl ->
-                                navController.openPlaylist(pl)
-                            },
-                            onChannelClick = { video ->
-                                navController.openChannel(video)
-                            }
-                        )
-                    }
-                    isJamActive -> {
-                        ListenTogetherScreen(
-                            onBack = { navController.closeJam() }
-                        )
-                    }
-                    isSupportActive -> {
-                        SupportScreen()
-                    }
-                    isLibraryActive -> {
-                        MusicLibraryScreen(
-                            onTrackSelected = { track, queue ->
-                                PlaybackController.playTrack(track, queue)
-                                navController.setPlayerExpanded(true)
-                            },
-                            onPlaylistClick = { playlist ->
-                                navController.openPlaylist(playlist)
-                            },
-                            onOpenSearch = { navController.setSearchActive(true) },
-                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
-                        )
-                    }
-                    else -> {
-                        when (appMode) {
-                            AppMode.YOUTUBE -> {
-                                when (selectedYTTab) {
-                                    YouTubeTab.YOU -> {
-                                        YouScreen(
-                                            onVideoSelected = { video, queue ->
-                                                PlaybackController.playTrack(video, queue)
-                                                navController.setPlayerExpanded(true)
-                                            },
-                                            onPlaylistClick = { playlist ->
-                                                navController.openPlaylist(playlist)
-                                            },
-                                            onOpenSearch = { navController.setSearchActive(true) },
-                                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) },
-                                            onSignInClick = { navController.setGoogleAuthDialogVisible(true) }
-                                        )
-                                    }
-                                    else -> {
-                                        YouTubeFeedScreen(
-                                            onVideoSelected = { video, queue ->
-                                                PlaybackController.playTrack(video, queue)
-                                                navController.setPlayerExpanded(true)
-                                            },
-                                            onSwitchToMusic = {
-                                                navController.setAppMode(AppMode.YOUTUBE_MUSIC)
-                                            },
-                                            onChannelClick = { video ->
-                                                navController.openChannel(video)
-                                            },
-                                            scrollToTopTrigger = homeScrollToTopTrigger
-                                        )
+                            )
+                        }
+                        isSearchActive -> {
+                            SearchScreen(
+                                currentMode = appMode,
+                                onBack = { navController.setSearchActive(false) },
+                                onVideoSelected = { video, queue ->
+                                    PlaybackController.playTrack(video, queue)
+                                    navController.setPlayerExpanded(true)
+                                },
+                                onPlaylistClick = { pl ->
+                                    navController.openPlaylist(pl)
+                                },
+                                onChannelClick = { video ->
+                                    navController.openChannel(video)
+                                }
+                            )
+                        }
+                        isJamActive -> {
+                            ListenTogetherScreen(
+                                onBack = { navController.closeJam() }
+                            )
+                        }
+                        isSupportActive -> {
+                            SupportScreen()
+                        }
+                        isLibraryActive -> {
+                            MusicLibraryScreen(
+                                onTrackSelected = { track, queue ->
+                                    PlaybackController.playTrack(track, queue)
+                                    navController.setPlayerExpanded(true)
+                                },
+                                onPlaylistClick = { playlist ->
+                                    navController.openPlaylist(playlist)
+                                },
+                                onOpenSearch = { navController.setSearchActive(true) },
+                                onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
+                            )
+                        }
+                        else -> {
+                            when (appMode) {
+                                AppMode.YOUTUBE -> {
+                                    when (selectedYTTab) {
+                                        YouTubeTab.YOU -> {
+                                            YouScreen(
+                                                onVideoSelected = { video, queue ->
+                                                    PlaybackController.playTrack(video, queue)
+                                                    navController.setPlayerExpanded(true)
+                                                },
+                                                onPlaylistClick = { playlist ->
+                                                    navController.openPlaylist(playlist)
+                                                },
+                                                onOpenSearch = { navController.setSearchActive(true) },
+                                                onOpenAccountSheet = { navController.setAccountSheetVisible(true) },
+                                                onSignInClick = { navController.setGoogleAuthDialogVisible(true) }
+                                            )
+                                        }
+                                        else -> {
+                                            YouTubeFeedScreen(
+                                                onVideoSelected = { video, queue ->
+                                                    PlaybackController.playTrack(video, queue)
+                                                    navController.setPlayerExpanded(true)
+                                                },
+                                                onSwitchToMusic = {
+                                                    navController.setAppMode(AppMode.YOUTUBE_MUSIC)
+                                                },
+                                                onChannelClick = { video ->
+                                                    navController.openChannel(video)
+                                                },
+                                                scrollToTopTrigger = homeScrollToTopTrigger
+                                            )
+                                        }
                                     }
                                 }
-                            }
-                            AppMode.YOUTUBE_MUSIC -> {
-                                when (selectedMusicTab) {
-                                    YouTubeMusicTab.LIBRARY -> {
-                                        MusicLibraryScreen(
-                                            onTrackSelected = { track, queue ->
-                                                PlaybackController.playTrack(track, queue)
-                                                navController.setPlayerExpanded(true)
-                                            },
-                                            onPlaylistClick = { playlist ->
-                                                navController.openPlaylist(playlist)
-                                            },
-                                            onOpenSearch = { navController.setSearchActive(true) },
-                                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
-                                        )
-                                    }
-                                    else -> {
-                                        YouTubeMusicScreen(
-                                            onTrackSelected = { track, queue ->
-                                                PlaybackController.playTrack(track, queue)
-                                                navController.setPlayerExpanded(true)
-                                            },
-                                            onPlaylistClick = { playlist ->
-                                                navController.openPlaylist(playlist)
-                                            },
-                                            scrollToTopTrigger = homeScrollToTopTrigger
-                                        )
+                                AppMode.YOUTUBE_MUSIC -> {
+                                    when (selectedMusicTab) {
+                                        YouTubeMusicTab.LIBRARY -> {
+                                            MusicLibraryScreen(
+                                                onTrackSelected = { track, queue ->
+                                                    PlaybackController.playTrack(track, queue)
+                                                    navController.setPlayerExpanded(true)
+                                                },
+                                                onPlaylistClick = { playlist ->
+                                                    navController.openPlaylist(playlist)
+                                                },
+                                                onOpenSearch = { navController.setSearchActive(true) },
+                                                onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
+                                            )
+                                        }
+                                        else -> {
+                                            YouTubeMusicScreen(
+                                                onTrackSelected = { track, queue ->
+                                                    PlaybackController.playTrack(track, queue)
+                                                    navController.setPlayerExpanded(true)
+                                                },
+                                                onPlaylistClick = { playlist ->
+                                                    navController.openPlaylist(playlist)
+                                                },
+                                                scrollToTopTrigger = homeScrollToTopTrigger
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Mini Player Bar with upward drag-to-expand AND downward swipe-to-dismiss/stop
-            if (currentVideo != null && p < 0.95f) {
-                val miniPhase1 = (1f - (p / 0.35f)).coerceIn(0f, 1f)
-                val morphActive = appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f
-                var miniDragDeltaLast by remember { mutableFloatStateOf(0f) }
-                var miniDismissOffsetY by remember(currentVideo?.id) { mutableFloatStateOf(0f) }
-                var isDismissDragging by remember(currentVideo?.id) { mutableStateOf(false) }
+                // Mini Player Bar floating transparently over underlying screen content (smooth swipe-to-dismiss)
+                if (currentVideo != null && p < 0.95f) {
+                    val miniPhase1 = (1f - (p / 0.35f)).coerceIn(0f, 1f)
+                    val morphActive = appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f
+                    var miniDragDeltaLast by remember { mutableFloatStateOf(0f) }
+                    var miniDismissOffsetY by remember(currentVideo?.id) { mutableFloatStateOf(0f) }
+                    var isDismissDragging by remember(currentVideo?.id) { mutableStateOf(false) }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .pointerInput(currentVideo?.id) {
-                            detectVerticalDragGestures(
-                                onDragStart = {
-                                    miniDragDeltaLast = 0f
-                                    isDismissDragging = false
-                                    isDraggingPlayer = false
-                                },
-                                onVerticalDrag = { _, dragAmount: Float ->
-                                    miniDragDeltaLast = dragAmount
-                                    if (!isDismissDragging && !isDraggingPlayer && playerExpandFraction.value <= 0.02f && dragAmount > 0f) {
-                                        isDismissDragging = true
-                                    }
-                                    if (isDismissDragging) {
-                                        miniDismissOffsetY = (miniDismissOffsetY + dragAmount).coerceIn(0f, 180f)
-                                    } else {
-                                        isDraggingPlayer = true
-                                        val next = (playerExpandFraction.value - (dragAmount / maxPlayerDragPx)).coerceIn(0f, 1f)
-                                        coroutineScope.launch { playerExpandFraction.snapTo(next) }
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (isDismissDragging) {
-                                        val shouldStop = miniDismissOffsetY > 48f || miniDragDeltaLast > 12f
-                                        miniDismissOffsetY = 0f
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .pointerInput(currentVideo?.id) {
+                                detectVerticalDragGestures(
+                                    onDragStart = {
+                                        miniDragDeltaLast = 0f
                                         isDismissDragging = false
-                                        if (shouldStop) {
-                                            PlaybackController.stop()
+                                        isDraggingPlayer = false
+                                    },
+                                    onVerticalDrag = { _, dragAmount: Float ->
+                                        miniDragDeltaLast = dragAmount
+                                        if (!isDismissDragging && !isDraggingPlayer && playerExpandFraction.value <= 0.02f && dragAmount > 0f) {
+                                            isDismissDragging = true
                                         }
-                                    } else {
-                                        val shouldExpand = miniDragDeltaLast < -8f || playerExpandFraction.value > 0.25f
-                                        snapPlayerTo(shouldExpand, if (miniDragDeltaLast < -8f) -1200f else 400f)
+                                        if (isDismissDragging) {
+                                            miniDismissOffsetY = (miniDismissOffsetY + dragAmount).coerceIn(0f, 140f)
+                                        } else {
+                                            isDraggingPlayer = true
+                                            val next = (playerExpandFraction.value - (dragAmount / maxPlayerDragPx)).coerceIn(0f, 1f)
+                                            coroutineScope.launch { playerExpandFraction.snapTo(next) }
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (isDismissDragging) {
+                                            val shouldStop = miniDismissOffsetY > 44f || miniDragDeltaLast > 10f
+                                            miniDismissOffsetY = 0f
+                                            isDismissDragging = false
+                                            if (shouldStop) {
+                                                PlaybackController.stop()
+                                            }
+                                        } else {
+                                            val shouldExpand = miniDragDeltaLast < -8f || playerExpandFraction.value > 0.25f
+                                            snapPlayerTo(shouldExpand, if (miniDragDeltaLast < -8f) -1200f else 400f)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        if (isDismissDragging) {
+                                            miniDismissOffsetY = 0f
+                                            isDismissDragging = false
+                                        } else {
+                                            snapPlayerTo(playerExpandFraction.value > 0.35f, 0f)
+                                        }
                                     }
-                                },
-                                onDragCancel = {
-                                    if (isDismissDragging) {
-                                        miniDismissOffsetY = 0f
-                                        isDismissDragging = false
-                                    } else {
-                                        snapPlayerTo(playerExpandFraction.value > 0.35f, 0f)
-                                    }
-                                }
-                            )
-                        }
-                        .graphicsLayer {
-                            translationY = (-p * 90f) + miniDismissOffsetY
-                            val expandAlpha = if (p <= 0.35f) 1f else (1f - ((p - 0.35f) / 0.25f)).coerceIn(0f, 1f)
-                            val dismissAlpha = (1f - (miniDismissOffsetY / 160f)).coerceIn(0.15f, 1f)
-                            alpha = expandAlpha * dismissAlpha
-                        }
-                ) {
-                    MiniPlayerBar(
-                        video = currentVideo,
-                        isPlaying = isPlaying,
-                        currentMode = appMode,
-                        contentAlpha = miniPhase1,
-                        thumbAlpha = if (morphActive) 0f else miniPhase1,
-                        onExpand = { snapPlayerTo(true, 0f) },
-                        onPlayPauseToggle = { PlaybackController.togglePlayPause() },
-                        onClose = { PlaybackController.stop() },
-                        onCastClick = { navController.setCastSheetVisible(true) }
-                    )
+                                )
+                            }
+                            .graphicsLayer {
+                                translationY = (-p * 90f) + miniDismissOffsetY
+                                val expandAlpha = if (p <= 0.35f) 1f else (1f - ((p - 0.35f) / 0.25f)).coerceIn(0f, 1f)
+                                val dismissAlpha = (1f - (miniDismissOffsetY / 115f)).coerceIn(0f, 1f)
+                                alpha = expandAlpha * dismissAlpha
+                            }
+                    ) {
+                        MiniPlayerBar(
+                            video = currentVideo,
+                            isPlaying = isPlaying,
+                            currentMode = appMode,
+                            contentAlpha = miniPhase1,
+                            thumbAlpha = if (morphActive) 0f else miniPhase1,
+                            onExpand = { snapPlayerTo(true, 0f) },
+                            onPlayPauseToggle = { PlaybackController.togglePlayPause() },
+                            onClose = { PlaybackController.stop() },
+                            onCastClick = { navController.setCastSheetVisible(true) }
+                        )
+                    }
                 }
             }
 
@@ -626,24 +644,31 @@ fun MainScreen() {
             }
         }
 
-        // Phase 3: Full Screen Player Overlay (continuous GPU interpolation + dynamic artwork ambient gradient)
+        // Phase 3: Full Screen Player Overlay (continuous GPU interpolation + translucent sheet reveal on drag-down)
         if (p > 0.015f && currentVideo != null) {
             val video = currentVideo!!
             val ambientPrimary = remember(video.id) {
                 com.auralix.app.ui.theme.ArtworkColorExtractor.getPaletteSync(video).primary
             }
-            val phase3Alpha = ((p - 0.14f) / 0.45f).coerceIn(0f, 1f)
+            val sheetBgAlpha = (p * p).coerceIn(0f, 1f)
+            val phase3Alpha = ((p - 0.10f) / 0.50f).coerceIn(0f, 1f)
+            val sheetCornerDp = ((1f - p) * 28f).coerceIn(0f, 28f).dp
 
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .zIndex(10f)
+                    .graphicsLayer {
+                        translationY = (1f - p) * screenHeightPx
+                        alpha = phase3Alpha
+                    }
+                    .clip(RoundedCornerShape(topStart = sheetCornerDp, topEnd = sheetCornerDp))
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
                             colors = listOf(
-                                ambientPrimary.copy(alpha = 0.28f * phase3Alpha),
-                                Color(0xFF0A0A0E).copy(alpha = phase3Alpha),
-                                Color(0xFF050507).copy(alpha = phase3Alpha)
+                                ambientPrimary.copy(alpha = 0.24f * sheetBgAlpha),
+                                Color(0xFF0A0A0E).copy(alpha = 0.88f * sheetBgAlpha),
+                                Color(0xFF050507).copy(alpha = 0.94f * sheetBgAlpha)
                             )
                         )
                     )
@@ -651,10 +676,6 @@ fun MainScreen() {
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
                     ) {}
-                    .graphicsLayer {
-                        translationY = (1f - p) * screenHeightPx
-                        alpha = phase3Alpha
-                    }
             ) {
                 when (appMode) {
                     AppMode.YOUTUBE -> {
@@ -714,6 +735,7 @@ fun MainScreen() {
                                 navController.openPlaylist(albumPlaylist, reopenPlayerOnBack = true)
                                 snapPlayerTo(false, 0f)
                             },
+                            backdropAlpha = sheetBgAlpha,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

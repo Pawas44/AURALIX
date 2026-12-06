@@ -56,4 +56,19 @@ class Phase3FeatureLayerTest {
         assertSame(com.auralix.app.data.share.PlaylistShareEngine, com.auralix.app.data.PlaylistShareEngine)
         assertSame(com.auralix.app.data.youtube.YouTubeSyncEngine, com.auralix.app.data.YouTubeSyncEngine)
     }
+
+    @Test
+    fun recommendationEngine_initialHomeLoadGuardOnlyReloadsOnAccountChange() {
+        val engine = com.auralix.app.recommendation.RecommendationEngine
+        assertTrue(engine.needsInitialHomeLoad("acctA:false"))
+        engine.markInitialHomeLoaded("acctA:false")
+
+        // Same account/session stays cached across tab switches or track playback
+        org.junit.Assert.assertFalse(engine.needsInitialHomeLoad("acctA:false"))
+
+        // Switching Google/Spotify connection requires one fresh load
+        assertTrue(engine.needsInitialHomeLoad("acctA:true"))
+        engine.markInitialHomeLoaded("acctA:true")
+        org.junit.Assert.assertFalse(engine.needsInitialHomeLoad("acctA:true"))
+    }
 }
