@@ -67,6 +67,7 @@
 		VG000058 /* PlaylistOptionsBottomSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = VGF00059 /* PlaylistOptionsBottomSheet.swift */; };
 		VG000059 /* MusicMetadataEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = VGF00060 /* MusicMetadataEngine.swift */; };
 		VG000060 /* CachedArtworkView.swift in Sources */ = {isa = PBXBuildFile; fileRef = VGF00061 /* CachedArtworkView.swift */; };
+		VG000061 /* MusicContentClassifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = VGF00062 /* MusicContentClassifier.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -132,6 +133,7 @@
 		VGF00059 /* PlaylistOptionsBottomSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaylistOptionsBottomSheet.swift; sourceTree = "<group>"; };
 		VGF00060 /* MusicMetadataEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicMetadataEngine.swift; sourceTree = "<group>"; };
 		VGF00061 /* CachedArtworkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CachedArtworkView.swift; sourceTree = "<group>"; };
+		VGF00062 /* MusicContentClassifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicContentClassifier.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -215,6 +217,7 @@
 				VGF00057 /* TransliterationEngine.swift */,
 				VGF00058 /* PlaylistShareEngine.swift */,
 				VGF00060 /* MusicMetadataEngine.swift */,
+				VGF00062 /* MusicContentClassifier.swift */,
 			);
 			path = Data;
 			sourceTree = "<group>";
@@ -413,6 +416,7 @@
 				VG000058 /* PlaylistOptionsBottomSheet.swift in Sources */,
 				VG000059 /* MusicMetadataEngine.swift in Sources */,
 				VG000060 /* CachedArtworkView.swift in Sources */,
+				VG000061 /* MusicContentClassifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,5 +1,6 @@
 package com.videoguard.app.recommendation
 
+import com.videoguard.app.data.MusicContentClassifier
 import com.videoguard.app.model.VideoItem
 
 data class DailyMix(
@@ -17,7 +18,7 @@ object DailyMixGenerator {
      * Generates up to 5 personalized Daily Mixes based on the user's actual listening history.
      */
     fun generateDailyMixes(candidatePool: List<VideoItem>): List<DailyMix> {
-        val validPool = candidatePool.filter {
+        val validPool = MusicContentClassifier.filterMusicOnly(candidatePool).filter {
             (it.id.length == 11 || it.id.startsWith("spotify_")) && !it.id.startsWith("search_")
         }
         val profile = UserTasteProfile.get()

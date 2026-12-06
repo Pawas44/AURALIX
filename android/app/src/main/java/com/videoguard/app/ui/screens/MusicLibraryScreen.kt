@@ -75,7 +75,10 @@ fun MusicLibraryScreen(
     val context = LocalContext.current
     val currentAccount by AccountRepository.currentAccount.collectAsState()
     val playlists by UserDataRepository.playlists.collectAsState()
-    val history by UserDataRepository.history.collectAsState()
+    val rawHistory by UserDataRepository.history.collectAsState()
+    val history = remember(rawHistory) {
+        com.videoguard.app.data.MusicContentClassifier.filterMusicOnly(rawHistory)
+    }
     val offlineTracks by UserDataRepository.offlineTracks.collectAsState()
     val smartFeed by com.videoguard.app.recommendation.RecommendationEngine.feedState.collectAsState()
 

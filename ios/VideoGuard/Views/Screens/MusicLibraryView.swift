@@ -216,8 +216,9 @@ struct MusicLibraryView: View {
                     }
                 }
 
-                // 3. Recently Played Carousel
-                if (selectedFilter == "All" || selectedFilter == "Recently Played") && !userData.watchHistory.isEmpty {
+                // 3. Recently Played Carousel (Music-Classified Only)
+                let musicWatchHistory = MusicContentClassifier.shared.filterMusicOnly(userData.watchHistory)
+                if (selectedFilter == "All" || selectedFilter == "Recently Played") && !musicWatchHistory.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Recently played")
                             .font(.system(size: 17, weight: .bold))
@@ -226,7 +227,7 @@ struct MusicLibraryView: View {
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
-                                ForEach(userData.watchHistory.prefix(12)) { track in
+                                ForEach(musicWatchHistory.prefix(12)) { track in
                                     Button(action: { onTrackSelected(track, [track]) }) {
                                         VStack(alignment: .leading, spacing: 6) {
                                             AsyncImage(url: URL(string: track.thumbnailUrl)) { img in
@@ -253,7 +254,7 @@ struct MusicLibraryView: View {
                                     }
                                     .songContextMenu(
                                         track: track,
-                                        queue: Array(userData.watchHistory.prefix(12)),
+                                        queue: Array(musicWatchHistory.prefix(12)),
                                         onPlay: onTrackSelected,
                                         onAlbumClick: onPlaylistClick
                                     )
@@ -264,15 +265,15 @@ struct MusicLibraryView: View {
                     }
                 }
 
-                // 4. Made For You / Smart Recommendations
-                if (selectedFilter == "All" || selectedFilter == "Made For You") && !userData.watchHistory.isEmpty {
+                // 4. Made For You / Smart Recommendations (Music-Classified Only)
+                if (selectedFilter == "All" || selectedFilter == "Made For You") && !musicWatchHistory.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Made for you")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundColor(.white)
                             .padding(.horizontal, 16)
 
-                        let sampleTracks = Array(userData.watchHistory.prefix(8))
+                        let sampleTracks = Array(musicWatchHistory.prefix(8))
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 12) {
                                 ForEach(sampleTracks) { track in

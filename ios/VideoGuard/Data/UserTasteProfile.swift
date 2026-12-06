@@ -63,6 +63,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackStarted(_ track: VideoItem) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
 
@@ -94,6 +95,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackCompleted(_ track: VideoItem, isReplay: Bool = false) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
 
@@ -115,6 +117,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackLiked(_ track: VideoItem, isLiked: Bool) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
 
@@ -135,6 +138,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackAddedToPlaylist(_ track: VideoItem) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
         let artist = extractArtist(track)
@@ -154,6 +158,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackSkipped(_ track: VideoItem, listenedSec: Double, totalSec: Double) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
         let artist = extractArtist(track)
@@ -176,6 +181,7 @@ final class UserTasteProfile {
     }
 
     func recordTrackDisliked(_ track: VideoItem) {
+        guard MusicContentClassifier.shared.isMusicContent(track) else { return }
         lock.lock()
         defer { lock.unlock() }
         let artist = extractArtist(track)
@@ -250,10 +256,10 @@ final class UserTasteProfile {
     private func loadFromPrefs() {
         guard let dict = UserDefaults.standard.dictionary(forKey: userDefaultsKey) else { return }
         if let data = dict["artists"] as? Data, let a = try? JSONDecoder().decode([String: ArtistAffinity].self, from: data) {
-            artistAffinities = a
+            artistAffinities = a.filter { !MusicContentClassifier.shared.isExplicitNonMusicTitle($0.key) }
         }
         if let data = dict["tracks"] as? Data, let t = try? JSONDecoder().decode([String: TrackAffinity].self, from: data) {
-            trackAffinities = t
+            trackAffinities = t.filter { !MusicContentClassifier.shared.isExplicitNonMusicTitle($0.value.title) }
         }
         if let data = dict["genres"] as? Data, let g = try? JSONDecoder().decode([String: GenreAffinity].self, from: data) {
             genreAffinities = g

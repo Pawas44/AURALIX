@@ -2,6 +2,7 @@ package com.videoguard.app.recommendation
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.videoguard.app.data.MusicContentClassifier
 import com.videoguard.app.data.UserDataRepository
 import com.videoguard.app.data.YouTubeSearchEngine
 import com.videoguard.app.model.VideoItem
@@ -39,12 +40,13 @@ object DiscoverWeeklyGenerator {
         candidatePool: List<VideoItem>,
         forceRefresh: Boolean = false
     ): List<VideoItem> = withContext(Dispatchers.IO) {
+        val musicPool = MusicContentClassifier.filterMusicOnly(candidatePool)
         val now = System.currentTimeMillis()
         if (!forceRefresh && cachedWeekly.size >= 15 && (now - lastRefreshTimestamp) < SEVEN_DAYS_MS) {
             return@withContext cachedWeekly
         }
 
-        val generated = generateDiscoverWeekly(candidatePool)
+        val generated = generateDiscoverWeekly(musicPool)
         if (generated.isNotEmpty()) {
             if (cachedWeekly.isNotEmpty()) {
                 previousWeekly = cachedWeekly
@@ -53,12 +55,11 @@ object DiscoverWeeklyGenerator {
             lastRefreshTimestamp = now
             saveToPrefs()
         }
-        return@withContext if (cachedWeekly.isNotEmpty()) cachedWeekly else candidatePool.take(TARGET_DISCOVER_SIZE)
+        return@withContext if (cachedWeekly.isNotEmpty()) cachedWeekly else musicPool.take(TARGET_DISCOVER_SIZE)
     }
 
     private suspend fun generateDiscoverWeekly(candidatePool: List<VideoItem>): List<VideoItem> {
         val profile = UserTasteProfile.get()
-        val history = UserDataRepository.history.value
         val topArtists = profile.getTopArtists(limit = 6).map { it.artistName }
         val topGenres = profile.getTopGenres(limit = 4).map { it.genre }
 
@@ -136,7 +137,7 @@ object DiscoverWeeklyGenerator {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { list.add(UserDataRepository.jsonToVideo(it)) }
                 }
-                cachedWeekly = list
+                cachedWeekly = MusicContentClassifier.filterMusicOnly(list)
             }
             val prevStr = sp.getString(KEY_PREVIOUS_WEEK_TRACKS, null)
             if (!prevStr.isNullOrBlank()) {
@@ -145,7 +146,7 @@ object DiscoverWeeklyGenerator {
                 for (i in 0 until arr.length()) {
                     arr.optJSONObject(i)?.let { list.add(UserDataRepository.jsonToVideo(it)) }
                 }
-                previousWeekly = list
+                previousWeekly = MusicContentClassifier.filterMusicOnly(list)
             }
         } catch (e: Exception) {
             e.printStackTrace()

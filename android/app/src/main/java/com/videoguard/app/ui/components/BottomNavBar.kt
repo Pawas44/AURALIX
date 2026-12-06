@@ -1,35 +1,31 @@
 package com.videoguard.app.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Coffee
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Podcasts
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Coffee
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Podcasts
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -42,7 +38,10 @@ import com.videoguard.app.data.ListenTogetherEngine
 import com.videoguard.app.model.AppMode
 import com.videoguard.app.model.YouTubeMusicTab
 import com.videoguard.app.model.YouTubeTab
-import com.videoguard.app.ui.theme.LiquidGlassDefaults
+
+private val NavBarCharcoalBg = Color(0xFF181818)
+private val NavItemActiveColor = Color.White
+private val NavItemInactiveColor = Color(0xFF8E8E93)
 
 @Composable
 fun BottomNavBar(
@@ -80,96 +79,72 @@ fun BottomNavBar(
 
     val isAccountSelected = !isSearchActive && !isJamActive && !isSupportActive && !isLibraryActive && (selectedYTTab == YouTubeTab.YOU && !isMusic)
 
-    val isSupportSelected = !isSearchActive && isSupportActive
-
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(NavBarCharcoalBg)
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        // Floating Liquid Glass Capsule Bar
-        Box(
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = Color.White.copy(alpha = 0.08f)
+        )
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .shadow(
-                    elevation = 12.dp,
-                    shape = RoundedCornerShape(26.dp),
-                    ambientColor = Color.Black.copy(alpha = 0.5f),
-                    spotColor = Color.Black.copy(alpha = 0.6f)
-                )
-                .clip(RoundedCornerShape(26.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xE0171828),
-                            Color(0xCC0E0F1A)
-                        )
-                    )
-                )
-                .border(
-                    width = 1.dp,
-                    brush = LiquidGlassDefaults.BorderSpecular,
-                    shape = RoundedCornerShape(26.dp)
-                )
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 1. Home
-                BottomNavItem(
-                    title = "Home",
-                    icon = if (isHomeSelected) Icons.Filled.Home else Icons.Outlined.Home,
-                    isSelected = isHomeSelected,
-                    onClick = {
-                        onHomeClick()
-                        onYTTabSelected(YouTubeTab.HOME)
-                        onMusicTabSelected(YouTubeMusicTab.HOME)
-                    }
-                )
+            // 1. Home
+            BottomNavItem(
+                title = "Home",
+                icon = Icons.Outlined.Home,
+                isSelected = isHomeSelected,
+                onClick = {
+                    onHomeClick()
+                    onYTTabSelected(YouTubeTab.HOME)
+                    onMusicTabSelected(YouTubeMusicTab.HOME)
+                }
+            )
 
-                // 2. Search
-                BottomNavItem(
-                    title = "Search",
-                    icon = if (isSearchSelected) Icons.Filled.Search else Icons.Outlined.Search,
-                    isSelected = isSearchSelected,
-                    onClick = onSearchClick
-                )
+            // 2. Search
+            BottomNavItem(
+                title = "Search",
+                icon = Icons.Outlined.Search,
+                isSelected = isSearchSelected,
+                onClick = onSearchClick
+            )
 
-                // 3. Jam (Listen Together)
-                BottomJamNavItem(
-                    title = "Jam",
-                    isSelected = isJamSelected,
-                    isInRoom = isInRoom,
-                    onClick = onJamClick
-                )
+            // 3. Jam
+            BottomJamNavItem(
+                title = "Jam",
+                isSelected = isJamSelected,
+                isInRoom = isInRoom,
+                onClick = onJamClick
+            )
 
-                // 4. Library (Dedicated Tab)
-                BottomNavItem(
-                    title = "Library",
-                    icon = if (isLibrarySelected) Icons.Filled.VideoLibrary else Icons.Outlined.VideoLibrary,
-                    isSelected = isLibrarySelected,
-                    onClick = {
-                        onLibraryClick()
-                        onMusicTabSelected(YouTubeMusicTab.LIBRARY)
-                    }
-                )
+            // 4. Library
+            BottomNavItem(
+                title = "Library",
+                icon = Icons.Outlined.VideoLibrary,
+                isSelected = isLibrarySelected,
+                onClick = {
+                    onLibraryClick()
+                    onMusicTabSelected(YouTubeMusicTab.LIBRARY)
+                }
+            )
 
-                // 5. Account (Dedicated Tab)
-                BottomAccountNavItem(
-                    title = "Account",
-                    isSelected = isAccountSelected,
-                    onClick = {
-                        onAccountClick()
-                        onYTTabSelected(YouTubeTab.YOU)
-                    }
-                )
-            }
+            // 5. Account
+            BottomAccountNavItem(
+                title = "Account",
+                isSelected = isAccountSelected,
+                onClick = {
+                    onAccountClick()
+                    onYTTabSelected(YouTubeTab.YOU)
+                }
+            )
         }
     }
 }
@@ -181,25 +156,27 @@ private fun RowScope.BottomJamNavItem(
     isInRoom: Boolean,
     onClick: () -> Unit
 ) {
-    val activeColor = Color(0xFF8B5CF6) // Jam Purple
-    val liveColor = Color(0xFF06B6D4) // Jam Cyan
-    val iconTint by animateColorAsState(
+    val liveDotColor = Color(0xFF06B6D4)
+    val contentTint by animateColorAsState(
         targetValue = when {
-            isSelected -> activeColor
-            isInRoom -> liveColor
-            else -> Color(0xFF9E9EAF)
+            isSelected -> NavItemActiveColor
+            isInRoom -> liveDotColor
+            else -> NavItemInactiveColor
         },
+        animationSpec = tween(durationMillis = 180),
         label = "jamTint"
     )
-    val pillBg = if (isSelected) activeColor.copy(alpha = 0.16f) else Color.Transparent
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(pillBg)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -207,13 +184,13 @@ private fun RowScope.BottomJamNavItem(
             verticalArrangement = Arrangement.Center
         ) {
             Box(
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(23.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Default.Podcasts,
+                    imageVector = Icons.Outlined.Podcasts,
                     contentDescription = title,
-                    tint = iconTint,
+                    tint = contentTint,
                     modifier = Modifier.size(22.dp)
                 )
 
@@ -223,31 +200,32 @@ private fun RowScope.BottomJamNavItem(
                             .size(7.dp)
                             .align(Alignment.TopEnd)
                             .clip(CircleShape)
-                            .background(liveColor)
-                            .border(1.dp, Color.Black, CircleShape)
+                            .background(liveDotColor)
+                            .border(1.dp, NavBarCharcoalBg, CircleShape)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = title,
-                    color = iconTint,
+                    color = contentTint,
                     fontSize = 10.sp,
-                    fontWeight = if (isSelected || isInRoom) FontWeight.Bold else FontWeight.Medium
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1
                 )
                 if (isInRoom) {
-                    Spacer(modifier = Modifier.width(2.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(3.dp))
-                            .background(liveColor.copy(alpha = 0.25f))
+                            .background(liveDotColor.copy(alpha = 0.22f))
                             .padding(horizontal = 3.dp, vertical = 0.5.dp)
                     ) {
                         Text(
                             text = "LIVE",
-                            color = liveColor,
+                            color = liveDotColor,
                             fontSize = 7.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -263,19 +241,24 @@ private fun RowScope.BottomNavItem(
     title: String,
     icon: ImageVector,
     isSelected: Boolean,
-    selectedTint: Color = Color.White,
     onClick: () -> Unit
 ) {
-    val iconTint by animateColorAsState(if (isSelected) selectedTint else Color(0xFF9E9EAF), label = "tint")
-    val pillBg = if (isSelected) selectedTint.copy(alpha = 0.14f) else Color.Transparent
+    val contentTint by animateColorAsState(
+        targetValue = if (isSelected) NavItemActiveColor else NavItemInactiveColor,
+        animationSpec = tween(durationMillis = 180),
+        label = "navTint"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(pillBg)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -285,15 +268,16 @@ private fun RowScope.BottomNavItem(
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size(23.dp)
+                tint = contentTint,
+                modifier = Modifier.size(22.dp)
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = title,
-                color = iconTint,
+                color = contentTint,
                 fontSize = 10.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
             )
         }
     }
@@ -308,16 +292,22 @@ private fun RowScope.BottomAccountNavItem(
     val currentAccount by AccountRepository.currentAccount.collectAsState()
     val isIncognito by AccountRepository.isIncognito.collectAsState()
     val account = currentAccount
-    val iconTint by animateColorAsState(if (isSelected) Color.White else Color(0xFF9E9EAF), label = "accTint")
-    val pillBg = if (isSelected) Color.White.copy(alpha = 0.12f) else Color.Transparent
+    val contentTint by animateColorAsState(
+        targetValue = if (isSelected) NavItemActiveColor else NavItemInactiveColor,
+        animationSpec = tween(durationMillis = 180),
+        label = "accTint"
+    )
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = Modifier
             .weight(1f)
             .fillMaxHeight()
-            .clip(RoundedCornerShape(18.dp))
-            .background(pillBg)
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Column(
@@ -325,15 +315,15 @@ private fun RowScope.BottomAccountNavItem(
             verticalArrangement = Arrangement.Center
         ) {
             Box(
-                modifier = Modifier.size(24.dp),
+                modifier = Modifier.size(22.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (isIncognito) {
                     Icon(
                         imageVector = Icons.Default.VisibilityOff,
                         contentDescription = title,
-                        tint = iconTint,
-                        modifier = Modifier.size(22.dp)
+                        tint = contentTint,
+                        modifier = Modifier.size(21.dp)
                     )
                 } else if (account != null && !account.avatarUrl.isNullOrEmpty()) {
                     AsyncImage(
@@ -341,22 +331,22 @@ private fun RowScope.BottomAccountNavItem(
                         contentDescription = account.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .then(
-                                if (isSelected) Modifier.border(1.5.dp, Color.White, CircleShape)
-                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                if (isSelected) Modifier.border(1.5.dp, NavItemActiveColor, CircleShape)
+                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             )
                     )
                 } else if (account != null) {
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(22.dp)
                             .clip(CircleShape)
                             .background(Color(account.avatarBgColorHex))
                             .then(
-                                if (isSelected) Modifier.border(1.5.dp, Color.White, CircleShape)
-                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape)
+                                if (isSelected) Modifier.border(1.5.dp, NavItemActiveColor, CircleShape)
+                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             ),
                         contentAlignment = Alignment.Center
                     ) {
@@ -364,24 +354,25 @@ private fun RowScope.BottomAccountNavItem(
                             text = account.initial,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.sp
+                            fontSize = 10.sp
                         )
                     }
                 } else {
                     Icon(
-                        imageVector = if (isSelected) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
+                        imageVector = Icons.Outlined.AccountCircle,
                         contentDescription = title,
-                        tint = iconTint,
-                        modifier = Modifier.size(24.dp)
+                        tint = contentTint,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = title,
-                color = iconTint,
+                color = contentTint,
                 fontSize = 10.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1
             )
         }
     }

@@ -804,7 +804,7 @@ object YouTubeSearchEngine {
             duration = duration.ifEmpty { "4:00" },
             description = title,
             likes = "100K",
-            isMusicTrack = isMusic || title.contains("Music", ignoreCase = true) || title.contains("Song", ignoreCase = true),
+            isMusicTrack = isMusic && !MusicContentClassifier.isExplicitNonMusicTitle(title),
             artist = channel,
             album = "YouTube Single",
             lyrics = "",

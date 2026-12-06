@@ -558,71 +558,62 @@ object YouTubeSyncEngine {
             return@withContext result
         }
 
-        // --- Personalized User Account Integration ---
-        val userAccountHistory = UserDataRepository.history.value
-        val accountMusicTracks = userAccountHistory.filter { track ->
-            track.isMusicTrack ||
-            track.title.contains("song", ignoreCase = true) ||
-            track.title.contains("music", ignoreCase = true) ||
-            track.title.contains("audio", ignoreCase = true) ||
-            track.title.contains("ft.", ignoreCase = true) ||
-            track.title.contains("official video", ignoreCase = true) ||
-            track.title.contains("official audio", ignoreCase = true) ||
-            track.title.contains("remix", ignoreCase = true) ||
-            track.title.contains("soundtrack", ignoreCase = true) ||
-            track.category.equals("Music", ignoreCase = true)
-        }.distinctBy { it.id }
+        // --- Personalized User Account Integration (Strictly Music-Classified) ---
+        val userAccountHistory = MusicContentClassifier.filterMusicOnly(UserDataRepository.history.value)
+        val accountMusicTracks = userAccountHistory.distinctBy { it.id }
 
         val userLikedVideos = UserDataRepository.playlists.value
             .find { it.id == "liked_videos" }?.videos ?: emptyList()
-        val likedMusicTracks = userLikedVideos.filter {
-            it.isMusicTrack || it.category.equals("Music", ignoreCase = true) ||
-            it.title.contains("song", ignoreCase = true) || it.title.contains("music", ignoreCase = true)
-        }.distinctBy { it.id }
+        val likedMusicTracks = MusicContentClassifier.filterMusicOnly(userLikedVideos).distinctBy { it.id }
 
-        // 1. Listen again: Real songs the user actually listened to on their account!
+        val cleanParsedTracks = MusicContentClassifier.filterMusicOnly(allParsedTracks).distinctBy { it.id }
+        val cleanQuickPicks = MusicContentClassifier.filterMusicOnly(quickPicks).distinctBy { it.id }
+        val cleanListenAgain = MusicContentClassifier.filterMusicOnly(listenAgain).distinctBy { it.id }
+        val cleanRecommended = MusicContentClassifier.filterMusicOnly(recommendedVideos).distinctBy { it.id }
+        val cleanTrending = MusicContentClassifier.filterMusicOnly(trendingCharts).distinctBy { it.id }
+
+        // 1. Listen again: Real verified songs the user actually listened to
         val finalListenAgain = if (accountMusicTracks.isNotEmpty()) {
-            (accountMusicTracks.take(15) + listenAgain).distinctBy { it.id }
-        } else if (listenAgain.isNotEmpty()) {
-            listenAgain.distinctBy { it.id }
-        } else if (userAccountHistory.isNotEmpty()) {
-            userAccountHistory.take(12)
+            (accountMusicTracks.take(15) + cleanListenAgain).distinctBy { it.id }
+        } else if (cleanListenAgain.isNotEmpty()) {
+            cleanListenAgain
         } else {
-            allParsedTracks.take(10)
+            cleanParsedTracks.take(10)
         }
 
-        // 2. Quick picks: Real personalized recommendations
-        val finalQuickPicks = if (quickPicks.isNotEmpty()) {
-            quickPicks.distinctBy { it.id }
+        // 2. Quick picks: Real personalized music recommendations
+        val finalQuickPicks = if (cleanQuickPicks.isNotEmpty()) {
+            cleanQuickPicks
         } else if (likedMusicTracks.isNotEmpty()) {
             likedMusicTracks.take(12)
         } else if (accountMusicTracks.isNotEmpty()) {
             accountMusicTracks.shuffled().take(12)
         } else {
-            allParsedTracks.take(12)
+            cleanParsedTracks.take(12)
         }
 
-        // 3. Recommended videos:
-        val finalRecommended = if (recommendedVideos.isNotEmpty()) {
-            recommendedVideos.distinctBy { it.id }
-        } else if (userLikedVideos.isNotEmpty()) {
-            userLikedVideos.take(12)
+        // 3. Recommended videos (strictly music videos / songs, never general liked videos)
+        val finalRecommended = if (cleanRecommended.isNotEmpty()) {
+            cleanRecommended
+        } else if (likedMusicTracks.isNotEmpty()) {
+            likedMusicTracks.take(12)
         } else {
-            allParsedTracks.reversed().distinctBy { it.id }
+            cleanParsedTracks.reversed().distinctBy { it.id }
         }
 
         // 4. Trending charts:
-        val finalTrending = if (trendingCharts.isNotEmpty()) {
-            trendingCharts.distinctBy { it.id }
+        val finalTrending = if (cleanTrending.isNotEmpty()) {
+            cleanTrending
         } else {
-            allParsedTracks.drop(4).distinctBy { it.id }
+            cleanParsedTracks.drop(4).distinctBy { it.id }
         }
 
-        // Fallbacks guaranteeing non-empty
-        val resolvedQuickPicks = finalQuickPicks.ifEmpty { userAccountHistory.take(10) }.ifEmpty { VideoRepository.sampleVideos }
-        val resolvedListenAgain = finalListenAgain.ifEmpty { userAccountHistory.take(10) }.ifEmpty { VideoRepository.sampleVideos }
+        // Fallbacks guaranteeing non-empty verified music tracks (never general YT watch history)
+        val fallbackMusic = VideoRepository.getMusicTracks()
+        val resolvedQuickPicks = finalQuickPicks.ifEmpty { cleanTrending }.ifEmpty { fallbackMusic }
+        val resolvedListenAgain = finalListenAgain.ifEmpty { resolvedQuickPicks }
         val resolvedRecommended = finalRecommended.ifEmpty { resolvedQuickPicks }
-        val resolvedTrending = finalTrending.ifEmpty { resolvedQuickPicks }
+        val resolvedTrending = finalTrending.ifEmpty { fallbackMusic }
 
         val result = MusicFeedData(
             quickPicks = resolvedQuickPicks,
@@ -1712,7 +1703,7 @@ object YouTubeSyncEngine {
             duration = duration,
             description = title,
             likes = "100K",
-            isMusicTrack = title.contains("Music", ignoreCase = true) || title.contains("Song", ignoreCase = true) || title.contains("ft.", ignoreCase = true),
+            isMusicTrack = false,
             artist = channel,
             album = "Single",
             lyrics = "",
@@ -1870,7 +1861,7 @@ object YouTubeSyncEngine {
             duration = duration,
             description = title,
             likes = "100K",
-            isMusicTrack = title.contains("Music", ignoreCase = true) || title.contains("Song", ignoreCase = true) || title.contains("ft.", ignoreCase = true),
+            isMusicTrack = false,
             artist = channel,
             album = "Single",
             lyrics = "",

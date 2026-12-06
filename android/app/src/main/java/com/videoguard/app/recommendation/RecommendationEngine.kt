@@ -1,6 +1,7 @@
 package com.videoguard.app.recommendation
 
 import android.content.Context
+import com.videoguard.app.data.MusicContentClassifier
 import com.videoguard.app.data.UserDataRepository
 import com.videoguard.app.data.VideoRepository
 import com.videoguard.app.data.YouTubeSearchEngine
@@ -85,24 +86,28 @@ object RecommendationEngine {
             }
 
             val profile = UserTasteProfile.get()
-            val userHistory = UserDataRepository.history.value
+            val userHistory = MusicContentClassifier.filterMusicOnly(UserDataRepository.history.value)
             val userPlaylists = UserDataRepository.playlists.value
             val isGoogleSignedIn = com.videoguard.app.data.AccountRepository.isSignedIn || YouTubeSyncEngine.hasAuthCookies()
             val isSpotifyConnected = com.videoguard.app.data.SpotifyConnectEngine.isConnected.value
 
             val spotifyTaste = if (isSpotifyConnected) {
-                com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value
+                MusicContentClassifier.filterMusicOnly(com.videoguard.app.data.SpotifyConnectEngine.spotifyTasteTracks.value)
             } else {
                 emptyList()
             }
             val spotifyPlaylistTracks = if (isSpotifyConnected) {
-                userPlaylists.filter { it.id.startsWith("spotify_") || it.iconType == "spotify" }.flatMap { it.videos }
+                MusicContentClassifier.filterMusicOnly(
+                    userPlaylists.filter { it.id.startsWith("spotify_") || it.iconType == "spotify" }.flatMap { it.videos }
+                )
             } else {
                 emptyList()
             }
             val ytOnlyPlaylists = userPlaylists.filter { !it.id.startsWith("spotify_") && it.iconType != "spotify" }
-            val likedPlaylist = ytOnlyPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
-            val ytPlaylistTracks = ytOnlyPlaylists.flatMap { it.videos }
+            val likedPlaylist = MusicContentClassifier.filterMusicOnly(
+                ytOnlyPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
+            )
+            val ytPlaylistTracks = MusicContentClassifier.filterMusicOnly(ytOnlyPlaylists.flatMap { it.videos })
 
             val filterRecentHistory = com.videoguard.app.data.AppSettingsRepository.dontRepeatSuggestions.value
             val recentPlayedIds = if (filterRecentHistory) userHistory.take(40).map { it.id }.toSet() else emptySet()
@@ -126,13 +131,13 @@ object RecommendationEngine {
 
             // 0ms Instant Seeded Mix Shelves: show Song Mixes immediately before network radio calls complete
             if (_feedState.value.songMixShelves.isEmpty()) {
-                val instantLocalPool = (
+                val instantLocalPool = MusicContentClassifier.filterMusicOnly(
                     seedSource +
                         spotifyTaste +
                         ytPlaylistTracks +
                         YouTubeSyncEngine.musicFeed.value.trendingCharts +
-                        VideoRepository.sampleVideos
-                    ).distinctBy { it.id }
+                        VideoRepository.getMusicTracks()
+                ).distinctBy { it.id }
                 val usedInstant = mutableSetOf<String>()
                 fun instantPick(src: List<VideoItem>): List<VideoItem> {
                     val out = mutableListOf<VideoItem>()
@@ -146,9 +151,9 @@ object RecommendationEngine {
                 val instantShelves = listOf(
                     SongMixShelf("mix_recommended", "Recommended for You", "Tailored to your taste", instantPick(likedPlaylist + userHistory)),
                     SongMixShelf("mix_listening", "Based on Your Listening", "Inspired by your recent plays", instantPick(userHistory)),
-                    SongMixShelf("mix_popular", "Popular Right Now", "Top charts & trending tracks", instantPick(YouTubeSyncEngine.musicFeed.value.trendingCharts + VideoRepository.sampleVideos)),
-                    SongMixShelf("mix_discover", "Discover New Music", "Fresh releases & similar artists", instantPick(VideoRepository.sampleVideos.shuffled())),
-                    SongMixShelf("mix_daily", "Your Daily Mix", "Mixed for non-stop listening", instantPick(spotifyTaste + ytPlaylistTracks + VideoRepository.sampleVideos))
+                    SongMixShelf("mix_popular", "Popular Right Now", "Top charts & trending tracks", instantPick(YouTubeSyncEngine.musicFeed.value.trendingCharts + VideoRepository.getMusicTracks())),
+                    SongMixShelf("mix_discover", "Discover New Music", "Fresh releases & similar artists", instantPick(VideoRepository.getMusicTracks().shuffled())),
+                    SongMixShelf("mix_daily", "Your Daily Mix", "Mixed for non-stop listening", instantPick(spotifyTaste + ytPlaylistTracks + VideoRepository.getMusicTracks()))
                 ).filter { it.tracks.isNotEmpty() }
                 if (instantShelves.isNotEmpty()) {
                     _feedState.value = _feedState.value.copy(songMixShelves = instantShelves, isLoading = false)
@@ -182,10 +187,11 @@ object RecommendationEngine {
                 } catch (e: Exception) {}
             }
 
-            // Collect candidate pool strictly following Google / Spotify connection mode
+            // Collect candidate pool strictly following Google / Spotify connection mode + Music Classifier isolation
             val syncFeed = YouTubeSyncEngine.musicFeed.value
-            val ytMusicPool = (
-                dynamicDiscoveryTracks +
+            val verifiedDiscovery = MusicContentClassifier.filterMusicOnly(dynamicDiscoveryTracks)
+            val ytMusicPool = MusicContentClassifier.filterMusicOnly(
+                verifiedDiscovery +
                 syncFeed.quickPicks +
                 syncFeed.listenAgain +
                 syncFeed.recommendedVideos +
@@ -193,7 +199,7 @@ object RecommendationEngine {
                 ytPlaylistTracks +
                 userHistory +
                 likedPlaylist +
-                VideoRepository.sampleVideos
+                VideoRepository.getMusicTracks()
             ).filter { !it.album.equals("Spotify", ignoreCase = true) && !it.views.equals("Spotify", ignoreCase = true) }
 
             val combinedRawPool = when {
@@ -203,7 +209,7 @@ object RecommendationEngine {
                 }
                 isSpotifyConnected && !isGoogleSignedIn -> {
                     // Spotify connected only: Spotify taste + Spotify playlists + matching song radio
-                    mixTracks(spotifyTaste + spotifyPlaylistTracks, dynamicDiscoveryTracks) + userHistory + VideoRepository.sampleVideos
+                    mixTracks(spotifyTaste + spotifyPlaylistTracks, verifiedDiscovery) + userHistory + VideoRepository.getMusicTracks()
                 }
                 isGoogleSignedIn && isSpotifyConnected -> {
                     // Both Google & Spotify connected: mix both evenly
@@ -214,7 +220,7 @@ object RecommendationEngine {
                 }
             }
 
-            val rawCandidatePool = combinedRawPool.filter { it.id !in recentPlayedIds }
+            val rawCandidatePool = MusicContentClassifier.filterMusicOnly(combinedRawPool).filter { it.id !in recentPlayedIds }
             val candidatePool = SongDeduplicationEngine.deduplicate(rawCandidatePool)
 
             // Deduplication tracker across all smart sections (both Video ID & Canonical Song Identity)
@@ -492,10 +498,13 @@ object RecommendationEngine {
         }
         val topGenres = profile.getTopGenres(limit = 5).map { it.genre.lowercase().trim() }.filter { it.isNotBlank() }
 
-        val likedPlaylist = UserDataRepository.playlists.value.find { it.id == "liked_videos" }?.videos.orEmpty()
+        val rawLiked = UserDataRepository.playlists.value.find { it.id == "liked_videos" }?.videos.orEmpty()
+        val rawHistory = UserDataRepository.history.value
+        val likedPlaylist = if (isMusicOnly) MusicContentClassifier.filterMusicOnly(rawLiked) else rawLiked
+        val relevantHistory = if (isMusicOnly) MusicContentClassifier.filterMusicOnly(rawHistory) else rawHistory
         val likedIds = likedPlaylist.map { it.id }.toSet()
-        val historyIds = UserDataRepository.history.value.map { it.id }.toSet()
-        val libraryArtists = (likedPlaylist + UserDataRepository.history.value.take(30))
+        val historyIds = relevantHistory.map { it.id }.toSet()
+        val libraryArtists = (likedPlaylist + relevantHistory.take(30))
             .map { profile.extractArtist(it).lowercase().trim() }
             .filter { it.isNotBlank() && it != "youtube music" && it != "youtube creator" }
             .toSet()
@@ -605,7 +614,7 @@ object RecommendationEngine {
         val profile = UserTasteProfile.get()
         val favArtists = profile.getTopArtists(limit = 4).map { it.artistName.trim() }.filter { it.isNotBlank() }
         val favGenres = profile.getTopGenres(limit = 2).map { "${it.genre} songs".trim() }.filter { it.length > 6 }
-        val historyArtists = UserDataRepository.history.value
+        val historyArtists = MusicContentClassifier.filterMusicOnly(UserDataRepository.history.value)
             .map { profile.extractArtist(it).trim() }
             .filter { it.isNotBlank() && it != "YouTube Music" && it != "YouTube Creator" }
             .distinct()

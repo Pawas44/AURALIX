@@ -586,41 +586,38 @@ class YouTubeSyncEngine: ObservableObject {
             return result
         }
 
-        let userHistory = UserDataRepository.shared.watchHistory
-        let accountMusicTracks = Self.distinctVideos(userHistory.filter {
-            $0.isMusicTrack ||
-            $0.title.localizedCaseInsensitiveContains("song") ||
-            $0.title.localizedCaseInsensitiveContains("music") ||
-            $0.title.localizedCaseInsensitiveContains("audio") ||
-            $0.title.localizedCaseInsensitiveContains("official video") ||
-            $0.category.caseInsensitiveCompare("Music") == .orderedSame
-        })
+        let userHistory = MusicContentClassifier.shared.filterMusicOnly(UserDataRepository.shared.watchHistory)
+        let accountMusicTracks = Self.distinctVideos(userHistory)
         let userLiked = UserDataRepository.shared.playlists.first(where: { $0.id == "liked_videos" })?.videos ?? []
-        let likedMusic = Self.distinctVideos(userLiked.filter {
-            $0.isMusicTrack || $0.category.caseInsensitiveCompare("Music") == .orderedSame ||
-            $0.title.localizedCaseInsensitiveContains("song") || $0.title.localizedCaseInsensitiveContains("music")
-        })
+        let likedMusic = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(userLiked))
+
+        let cleanParsed = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(allParsedTracks))
+        let cleanQuick = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(quickPicks))
+        let cleanListen = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(listenAgain))
+        let cleanRec = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(recommendedVideos))
+        let cleanTrend = Self.distinctVideos(MusicContentClassifier.shared.filterMusicOnly(trendingCharts))
 
         let finalListenAgain = !accountMusicTracks.isEmpty
-            ? Self.distinctVideos(Array(accountMusicTracks.prefix(15)) + listenAgain)
-            : (!listenAgain.isEmpty ? Self.distinctVideos(listenAgain) : (!userHistory.isEmpty ? Array(userHistory.prefix(12)) : Array(allParsedTracks.prefix(10))))
+            ? Self.distinctVideos(Array(accountMusicTracks.prefix(15)) + cleanListen)
+            : (!cleanListen.isEmpty ? cleanListen : Array(cleanParsed.prefix(10)))
 
-        let finalQuickPicks = !quickPicks.isEmpty
-            ? Self.distinctVideos(quickPicks)
-            : (!likedMusic.isEmpty ? Array(likedMusic.prefix(12)) : (!accountMusicTracks.isEmpty ? Array(accountMusicTracks.shuffled().prefix(12)) : Array(allParsedTracks.prefix(12))))
+        let finalQuickPicks = !cleanQuick.isEmpty
+            ? cleanQuick
+            : (!likedMusic.isEmpty ? Array(likedMusic.prefix(12)) : (!accountMusicTracks.isEmpty ? Array(accountMusicTracks.shuffled().prefix(12)) : Array(cleanParsed.prefix(12))))
 
-        let finalRecommended = !recommendedVideos.isEmpty
-            ? Self.distinctVideos(recommendedVideos)
-            : (!userLiked.isEmpty ? Array(userLiked.prefix(12)) : Self.distinctVideos(allParsedTracks.reversed()))
+        let finalRecommended = !cleanRec.isEmpty
+            ? cleanRec
+            : (!likedMusic.isEmpty ? Array(likedMusic.prefix(12)) : Array(cleanParsed.reversed()))
 
-        let finalTrending = !trendingCharts.isEmpty
-            ? Self.distinctVideos(trendingCharts)
-            : Self.distinctVideos(Array(allParsedTracks.dropFirst(4)))
+        let finalTrending = !cleanTrend.isEmpty
+            ? cleanTrend
+            : Array(cleanParsed.dropFirst(4))
 
-        let resolvedQuick = finalQuickPicks.isEmpty ? (userHistory.isEmpty ? VideoRepository.sampleVideos : Array(userHistory.prefix(10))) : (forceRefresh ? finalQuickPicks.shuffled() : finalQuickPicks)
-        let resolvedListen = finalListenAgain.isEmpty ? (userHistory.isEmpty ? VideoRepository.sampleVideos : Array(userHistory.prefix(10))) : (forceRefresh ? finalListenAgain.shuffled() : finalListenAgain)
+        let fallbackMusic = VideoRepository.getMusicTracks()
+        let resolvedQuick = finalQuickPicks.isEmpty ? (cleanTrend.isEmpty ? fallbackMusic : cleanTrend) : (forceRefresh ? finalQuickPicks.shuffled() : finalQuickPicks)
+        let resolvedListen = finalListenAgain.isEmpty ? resolvedQuick : (forceRefresh ? finalListenAgain.shuffled() : finalListenAgain)
         let resolvedRec = finalRecommended.isEmpty ? resolvedQuick : (forceRefresh ? finalRecommended.shuffled() : finalRecommended)
-        let resolvedTrend = finalTrending.isEmpty ? resolvedQuick : finalTrending
+        let resolvedTrend = finalTrending.isEmpty ? fallbackMusic : finalTrending
 
         let result = MusicFeedData(
             quickPicks: resolvedQuick,
@@ -1389,7 +1386,7 @@ class YouTubeSyncEngine: ObservableObject {
             id: vid, title: title, channelName: channel, channelAvatarUrl: avatar,
             subscriberCount: "Subscribers", thumbnailUrl: thumb, views: views,
             uploadTime: uploadTime, duration: duration, description: title, likes: "100K",
-            isMusicTrack: title.localizedCaseInsensitiveContains("Music") || title.localizedCaseInsensitiveContains("Song") || title.localizedCaseInsensitiveContains("ft."),
+            isMusicTrack: false,
             artist: channel, album: "Single", lyrics: "", category: "YouTube"
         )
     }
@@ -1480,7 +1477,7 @@ class YouTubeSyncEngine: ObservableObject {
             id: vid, title: title, channelName: channel, channelAvatarUrl: avatar,
             subscriberCount: "Subscribers", thumbnailUrl: thumb, views: views,
             uploadTime: uploadTime, duration: duration, description: title, likes: "100K",
-            isMusicTrack: title.localizedCaseInsensitiveContains("Music") || title.localizedCaseInsensitiveContains("Song") || title.localizedCaseInsensitiveContains("ft."),
+            isMusicTrack: false,
             artist: channel, album: "Single", lyrics: "", category: "YouTube", channelId: cid
         )
     }

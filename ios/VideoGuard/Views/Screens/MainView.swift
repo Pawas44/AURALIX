@@ -398,11 +398,11 @@ struct MainView: View {
                 let sh = UIScreen.main.bounds.height
                 let fullSize = min(sw * 0.80, 320.0)
                 let curSize = 44.0 + (fullSize - 44.0) * p
-                let curX = 20.0 + (((sw - fullSize) / 2.0) - 20.0) * p
-                let startY = sh - 142.0
+                let curX = 16.0 + (((sw - fullSize) / 2.0) - 16.0) * p
+                let startY = sh - 134.0
                 let endY = sh * 0.16
                 let curY = startY + (endY - startY) * p
-                let cornerR = 10.0 + (16.0 - 10.0) * p
+                let cornerR = 6.0 + (16.0 - 6.0) * p
                 let morphOpacity = p > 0.88 ? max(0.0, min((0.96 - p) / 0.08, 1.0)) : 1.0
 
                 CachedArtworkView(

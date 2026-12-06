@@ -34,7 +34,7 @@ final class DailyMixGenerator {
      * Generates up to 5 personalized Daily Mixes based on the user's actual listening history.
      */
     func generateDailyMixes(candidatePool: [VideoItem]) -> [DailyMix] {
-        let validPool = candidatePool.filter {
+        let validPool = MusicContentClassifier.shared.filterMusicOnly(candidatePool).filter {
             ($0.id.count == 11 || $0.id.hasPrefix("spotify_")) && !$0.id.hasPrefix("search_")
         }
         let profile = UserTasteProfile.shared

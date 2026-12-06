@@ -88,6 +88,7 @@ fun MainScreen() {
     var isLibraryActive by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
     var showGoogleAuthDialog by remember { mutableStateOf(false) }
+    var showCastSheet by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -626,7 +627,8 @@ fun MainScreen() {
                         thumbAlpha = if (morphActive) 0f else miniPhase1,
                         onExpand = { snapPlayerTo(true, 0f) },
                         onPlayPauseToggle = { PlaybackController.togglePlayPause() },
-                        onClose = { PlaybackController.stop() }
+                        onClose = { PlaybackController.stop() },
+                        onCastClick = { showCastSheet = true }
                     )
                 }
             }
@@ -847,13 +849,13 @@ fun MainScreen() {
             val miniSizePx = with(density) { 44.dp.toPx() }
             val fullSizePx = with(density) { (screenWidthDp - 76.dp).coerceIn(220.dp, 360.dp).toPx() }
             val curSizePx = androidx.compose.ui.util.lerp(miniSizePx, fullSizePx, p)
-            val startX = with(density) { 20.dp.toPx() }
+            val startX = with(density) { 16.dp.toPx() }
             val endX = with(density) { ((screenWidthDp.toPx() - fullSizePx) / 2f) }
             val curX = androidx.compose.ui.util.lerp(startX, endX, p)
-            val startY = with(density) { (screenHeightDp - 142.dp).toPx() }
+            val startY = with(density) { (screenHeightDp - 134.dp).toPx() }
             val endY = with(density) { (screenHeightDp * 0.16f).toPx() }
             val curY = androidx.compose.ui.util.lerp(startY, endY, p)
-            val cornerDp = androidx.compose.ui.util.lerp(10f, 18f, p).dp
+            val cornerDp = androidx.compose.ui.util.lerp(6f, 18f, p).dp
             val morphAlpha = if (p > 0.88f) ((0.96f - p) / 0.08f).coerceIn(0f, 1f) else 1f
 
             coil.compose.AsyncImage(
@@ -892,6 +894,13 @@ fun MainScreen() {
         if (showSettingsSheet) {
             com.videoguard.app.ui.components.PlayerSettingsBottomSheet(
                 onDismiss = { showSettingsSheet = false }
+            )
+        }
+
+        // Audio Output / Cast Device Sheet triggered from MiniPlayer Cast Icon
+        if (showCastSheet) {
+            com.videoguard.app.ui.components.CastDeviceBottomSheet(
+                onDismiss = { showCastSheet = false }
             )
         }
     }

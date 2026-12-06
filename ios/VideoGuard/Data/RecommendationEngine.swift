@@ -74,16 +74,16 @@ final class RecommendationEngine: ObservableObject {
         }
         
         let profile = UserTasteProfile.shared
-        let userHistory = UserDataRepository.shared.history
+        let userHistory = MusicContentClassifier.shared.filterMusicOnly(UserDataRepository.shared.history)
         let userPlaylists = UserDataRepository.shared.playlists
         let isGoogleSignedIn = AccountRepository.shared.isSignedIn || YouTubeSyncEngine.shared.hasAuthCookies()
         let spotifyPlaylists = userPlaylists.filter { $0.id.hasPrefix("spotify_") || $0.iconType == "spotify" }
         let isSpotifyConnected = SpotifyImportEngine.shared.isConnected || !spotifyPlaylists.isEmpty
-        let spotifyPlaylistTracks = isSpotifyConnected ? spotifyPlaylists.flatMap { $0.videos } : []
+        let spotifyPlaylistTracks = isSpotifyConnected ? MusicContentClassifier.shared.filterMusicOnly(spotifyPlaylists.flatMap { $0.videos }) : []
 
         let ytPlaylists = userPlaylists.filter { !$0.id.hasPrefix("spotify_") && $0.iconType != "spotify" }
-        let likedPlaylist = ytPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
-        let ytPlaylistTracks = ytPlaylists.flatMap { $0.videos }
+        let likedPlaylist = MusicContentClassifier.shared.filterMusicOnly(ytPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? [])
+        let ytPlaylistTracks = MusicContentClassifier.shared.filterMusicOnly(ytPlaylists.flatMap { $0.videos })
         
         // 1. Dynamic taste discovery from YouTube Music
         var dynamicDiscoveryTracks: [VideoItem] = []
@@ -102,7 +102,9 @@ final class RecommendationEngine: ObservableObject {
         if self.feedState.songMixShelves.isEmpty {
             let syncSnapshot = YouTubeSyncEngine.shared.musicFeed
             var seenInstantIds = Set<String>()
-            let instantPool = (seedSource + spotifyPlaylistTracks + ytPlaylistTracks + syncSnapshot.trendingCharts + VideoRepository.sampleVideos).filter { seenInstantIds.insert($0.id).inserted }
+            let instantPool = MusicContentClassifier.shared.filterMusicOnly(
+                seedSource + spotifyPlaylistTracks + ytPlaylistTracks + syncSnapshot.trendingCharts + VideoRepository.getMusicTracks()
+            ).filter { seenInstantIds.insert($0.id).inserted }
             var usedInstant = Set<String>()
             func instantPick(_ src: [VideoItem]) -> [VideoItem] {
                 var out: [VideoItem] = []
@@ -117,9 +119,9 @@ final class RecommendationEngine: ObservableObject {
             let instantShelves = [
                 SongMixShelf(id: "mix_recommended", title: "Recommended for You", subtitle: "Tailored to your taste", tracks: instantPick(likedPlaylist + userHistory)),
                 SongMixShelf(id: "mix_listening", title: "Based on Your Listening", subtitle: "Inspired by your recent plays", tracks: instantPick(userHistory)),
-                SongMixShelf(id: "mix_popular", title: "Popular Right Now", subtitle: "Top charts & trending tracks", tracks: instantPick(syncSnapshot.trendingCharts + VideoRepository.sampleVideos)),
-                SongMixShelf(id: "mix_discover", title: "Discover New Music", subtitle: "Fresh releases & similar artists", tracks: instantPick(VideoRepository.sampleVideos.shuffled())),
-                SongMixShelf(id: "mix_daily", title: "Your Daily Mix", subtitle: "Mixed for non-stop listening", tracks: instantPick(spotifyPlaylistTracks + ytPlaylistTracks + VideoRepository.sampleVideos))
+                SongMixShelf(id: "mix_popular", title: "Popular Right Now", subtitle: "Top charts & trending tracks", tracks: instantPick(syncSnapshot.trendingCharts + VideoRepository.getMusicTracks())),
+                SongMixShelf(id: "mix_discover", title: "Discover New Music", subtitle: "Fresh releases & similar artists", tracks: instantPick(VideoRepository.getMusicTracks().shuffled())),
+                SongMixShelf(id: "mix_daily", title: "Your Daily Mix", subtitle: "Mixed for non-stop listening", tracks: instantPick(spotifyPlaylistTracks + ytPlaylistTracks + VideoRepository.getMusicTracks()))
             ].filter { !$0.tracks.isEmpty }
             if !instantShelves.isEmpty {
                 self.feedState.songMixShelves = instantShelves
@@ -152,10 +154,11 @@ final class RecommendationEngine: ObservableObject {
             }
         }
         
-        // Candidate pool filtered & mixed based on connected account providers
+        // Candidate pool filtered & mixed based on connected account providers + Music Content Classifier isolation
         let syncFeed = YouTubeSyncEngine.shared.musicFeed
+        let verifiedDiscovery = MusicContentClassifier.shared.filterMusicOnly(dynamicDiscoveryTracks)
         var ytMusicPool: [VideoItem] = []
-        ytMusicPool.append(contentsOf: dynamicDiscoveryTracks)
+        ytMusicPool.append(contentsOf: verifiedDiscovery)
         ytMusicPool.append(contentsOf: syncFeed.quickPicks)
         ytMusicPool.append(contentsOf: syncFeed.listenAgain)
         ytMusicPool.append(contentsOf: syncFeed.recommendedVideos)
@@ -163,8 +166,8 @@ final class RecommendationEngine: ObservableObject {
         ytMusicPool.append(contentsOf: ytPlaylistTracks)
         ytMusicPool.append(contentsOf: userHistory)
         ytMusicPool.append(contentsOf: likedPlaylist)
-        ytMusicPool.append(contentsOf: VideoRepository.sampleVideos)
-        ytMusicPool = ytMusicPool.filter {
+        ytMusicPool.append(contentsOf: VideoRepository.getMusicTracks())
+        ytMusicPool = MusicContentClassifier.shared.filterMusicOnly(ytMusicPool).filter {
             $0.album.caseInsensitiveCompare("Spotify") != .orderedSame &&
             $0.views.caseInsensitiveCompare("Spotify") != .orderedSame
         }
@@ -173,13 +176,13 @@ final class RecommendationEngine: ObservableObject {
         if isGoogleSignedIn && !isSpotifyConnected {
             rawCandidatePool = ytMusicPool
         } else if isSpotifyConnected && !isGoogleSignedIn {
-            rawCandidatePool = mixTracks(spotifyPlaylistTracks, dynamicDiscoveryTracks) + userHistory + VideoRepository.sampleVideos
+            rawCandidatePool = MusicContentClassifier.shared.filterMusicOnly(mixTracks(spotifyPlaylistTracks, verifiedDiscovery) + userHistory + VideoRepository.getMusicTracks())
         } else if isGoogleSignedIn && isSpotifyConnected {
-            rawCandidatePool = mixTracks(ytMusicPool, spotifyPlaylistTracks)
+            rawCandidatePool = MusicContentClassifier.shared.filterMusicOnly(mixTracks(ytMusicPool, spotifyPlaylistTracks))
         } else {
             rawCandidatePool = ytMusicPool
         }
-        
+
         let candidatePool = SongDeduplicationEngine.shared.deduplicate(rawCandidatePool)
         
         var placedTrackIds = Set<String>()
@@ -457,12 +460,14 @@ final class RecommendationEngine: ObservableObject {
             .filter { !$0.isEmpty }
 
         let userPlaylists = UserDataRepository.shared.playlists
-        let userHistory = UserDataRepository.shared.history
-        let likedPlaylist = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+        let rawHistory = UserDataRepository.shared.history
+        let rawLiked = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+        let likedPlaylist = isMusicOnly ? MusicContentClassifier.shared.filterMusicOnly(rawLiked) : rawLiked
+        let relevantHistory = isMusicOnly ? MusicContentClassifier.shared.filterMusicOnly(rawHistory) : rawHistory
         let likedIds = Set(likedPlaylist.map { $0.id })
-        let historyIds = Set(userHistory.map { $0.id })
+        let historyIds = Set(relevantHistory.map { $0.id })
         let libraryArtists = Set(
-            (likedPlaylist + Array(userHistory.prefix(30)))
+            (likedPlaylist + Array(relevantHistory.prefix(30)))
                 .map { profile.extractArtist($0).lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty && $0 != "youtube music" && $0 != "youtube creator" }
         )
@@ -563,7 +568,7 @@ final class RecommendationEngine: ObservableObject {
         let favGenres = UserTasteProfile.shared.getTopGenres(limit: 2)
             .map { "\($0.genre.trimmingCharacters(in: .whitespacesAndNewlines)) songs" }
             .filter { $0.count > 6 }
-        let historyArtists = UserDataRepository.shared.history
+        let historyArtists = MusicContentClassifier.shared.filterMusicOnly(UserDataRepository.shared.history)
             .map { UserTasteProfile.shared.extractArtist($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && $0 != "YouTube Music" && $0 != "YouTube Creator" }
 

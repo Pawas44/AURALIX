@@ -30,134 +30,136 @@ struct LiquidBottomNavBar: View {
     @ObservedObject var accountRepo = AccountRepository.shared
     @ObservedObject var jamEngine = ListenTogetherEngine.shared
 
+    private let activeColor = Color.white
+    private let inactiveColor = Color(hex: 0x8E8E93)
+    private let charcoalBg = Color(hex: 0x181818)
+    private let liveCyan = Color(hex: 0x06B6D4)
+
     var body: some View {
-        HStack(spacing: 4) {
-            // 1. Home
-            Button(action: onHomeClick) {
-                VStack(spacing: 3) {
-                    Image(systemName: isHomeSelected ? "house.fill" : "house")
-                        .font(.system(size: 19))
-                    Text("Home")
-                        .font(.system(size: 10, weight: isHomeSelected ? .bold : .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .foregroundColor(isHomeSelected ? .white : Color(hex: 0x9E9EAF))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isHomeSelected ? Color.white.opacity(0.12) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.5)
 
-            // 2. Search
-            Button(action: onSearchClick) {
-                VStack(spacing: 3) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 19, weight: isSearchSelected ? .bold : .regular))
-                    Text("Search")
-                        .font(.system(size: 10, weight: isSearchSelected ? .bold : .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .foregroundColor(isSearchSelected ? .white : Color(hex: 0x9E9EAF))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isSearchSelected ? Color.white.opacity(0.12) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
-
-            // 3. Jam (Listen Together)
-            Button(action: onJamClick) {
-                VStack(spacing: 3) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 18, weight: isJamSelected ? .bold : .regular))
-
-                        if jamEngine.isInRoom {
-                            Circle()
-                                .fill(Color(hex: 0x06B6D4))
-                                .frame(width: 7, height: 7)
-                                .offset(x: 5, y: -2)
-                        }
-                    }
-                    HStack(spacing: 2) {
-                        Text("Jam")
-                            .font(.system(size: 10, weight: (isJamSelected || jamEngine.isInRoom) ? .bold : .medium))
+            HStack(spacing: 0) {
+                // 1. Home
+                Button(action: onHomeClick) {
+                    VStack(spacing: 3) {
+                        Image(systemName: "house")
+                            .font(.system(size: 19, weight: isHomeSelected ? .medium : .regular))
+                        Text("Home")
+                            .font(.system(size: 10, weight: isHomeSelected ? .semibold : .regular))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundColor(isHomeSelected ? activeColor : inactiveColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.18), value: isHomeSelected)
+                }
+                .buttonStyle(.plain)
 
-                        if jamEngine.isInRoom {
-                            Text("LIVE")
-                                .font(.system(size: 6, weight: .black))
-                                .foregroundColor(Color(hex: 0x06B6D4))
-                                .padding(.horizontal, 2)
-                                .padding(.vertical, 0.5)
-                                .background(Color(hex: 0x06B6D4).opacity(0.2))
-                                .cornerRadius(2)
+                // 2. Search
+                Button(action: onSearchClick) {
+                    VStack(spacing: 3) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 19, weight: isSearchSelected ? .semibold : .regular))
+                        Text("Search")
+                            .font(.system(size: 10, weight: isSearchSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundColor(isSearchSelected ? activeColor : inactiveColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.18), value: isSearchSelected)
+                }
+                .buttonStyle(.plain)
+
+                // 3. Jam
+                Button(action: onJamClick) {
+                    VStack(spacing: 3) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .font(.system(size: 18, weight: isJamSelected ? .medium : .regular))
+
+                            if jamEngine.isInRoom {
+                                Circle()
+                                    .fill(liveCyan)
+                                    .frame(width: 7, height: 7)
+                                    .offset(x: 5, y: -2)
+                            }
+                        }
+                        HStack(spacing: 3) {
+                            Text("Jam")
+                                .font(.system(size: 10, weight: isJamSelected ? .semibold : .regular))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+
+                            if jamEngine.isInRoom {
+                                Text("LIVE")
+                                    .font(.system(size: 6, weight: .black))
+                                    .foregroundColor(liveCyan)
+                                    .padding(.horizontal, 2)
+                                    .padding(.vertical, 0.5)
+                                    .background(liveCyan.opacity(0.2))
+                                    .cornerRadius(2)
+                            }
                         }
                     }
+                    .foregroundColor(isJamSelected ? activeColor : (jamEngine.isInRoom ? liveCyan : inactiveColor))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.18), value: isJamSelected)
                 }
-                .foregroundColor(isJamSelected ? Color(hex: 0x8B5CF6) : (jamEngine.isInRoom ? Color(hex: 0x06B6D4) : Color(hex: 0x9E9EAF)))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isJamSelected ? Color(hex: 0x8B5CF6).opacity(0.14) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
+                .buttonStyle(.plain)
 
-            // 4. Library (Dedicated Tab)
-            Button(action: onLibraryClick) {
-                VStack(spacing: 3) {
-                    Image(systemName: isLibrarySelected ? "play.square.stack.fill" : "play.square.stack")
-                        .font(.system(size: 19))
-                    Text("Library")
-                        .font(.system(size: 10, weight: isLibrarySelected ? .bold : .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                // 4. Library
+                Button(action: onLibraryClick) {
+                    VStack(spacing: 3) {
+                        Image(systemName: "play.square.stack")
+                            .font(.system(size: 19, weight: isLibrarySelected ? .medium : .regular))
+                        Text("Library")
+                            .font(.system(size: 10, weight: isLibrarySelected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundColor(isLibrarySelected ? activeColor : inactiveColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.18), value: isLibrarySelected)
                 }
-                .foregroundColor(isLibrarySelected ? .white : Color(hex: 0x9E9EAF))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isLibrarySelected ? Color.white.opacity(0.12) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
+                .buttonStyle(.plain)
 
-            // 5. Account (Dedicated Tab)
-            Button(action: onAccountClick) {
-                VStack(spacing: 3) {
-                    accountAvatarView
-                        .frame(width: 22, height: 22)
-                    Text("Account")
-                        .font(.system(size: 10, weight: isAccountSelected ? .bold : .medium))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                // 5. Account
+                Button(action: onAccountClick) {
+                    VStack(spacing: 3) {
+                        accountAvatarView
+                            .frame(width: 21, height: 21)
+                        Text("Account")
+                            .font(.system(size: 10, weight: isAccountSelected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    .foregroundColor(isAccountSelected ? activeColor : inactiveColor)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .animation(.easeInOut(duration: 0.18), value: isAccountSelected)
                 }
-                .foregroundColor(isAccountSelected ? .white : Color(hex: 0x9E9EAF))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(isAccountSelected ? Color.white.opacity(0.12) : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .buttonStyle(.plain)
             }
+            .padding(.horizontal, 4)
+            .frame(height: 54)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .frame(height: 56)
-        .background(
-            ZStack {
-                VisualEffectBlurView(style: .systemUltraThinMaterialDark)
-                Color(hex: 0x0A0B14, alpha: 0.94)
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 24))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24)
-                .strokeBorder(LiquidGlassDefaults.borderSpecular, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.65), radius: 14, x: 0, y: 6)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 6)
+        .background(charcoalBg.ignoresSafeArea(edges: .bottom))
     }
 
     @ViewBuilder
     private var accountAvatarView: some View {
         if accountRepo.isIncognito {
-            Image(systemName: "eye.slash.fill")
+            Image(systemName: "eye.slash")
                 .font(.system(size: 17))
-                .foregroundColor(isAccountSelected ? .white : Color(hex: 0x9E9EAF))
+                .foregroundColor(isAccountSelected ? activeColor : inactiveColor)
         } else if let acc = accountRepo.currentAccount {
             if let urlStr = acc.avatarUrl, let url = URL(string: urlStr) {
                 AsyncImage(url: url) { img in
@@ -165,22 +167,22 @@ struct LiquidBottomNavBar: View {
                 } placeholder: {
                     Circle().fill(Color(argbHex: acc.avatarBgColorHex))
                 }
-                .frame(width: 22, height: 22)
+                .frame(width: 21, height: 21)
                 .clipShape(Circle())
-                .overlay(Circle().strokeBorder(Color.white.opacity(isAccountSelected ? 1.0 : 0.35), lineWidth: isAccountSelected ? 1.5 : 1))
+                .overlay(Circle().strokeBorder(Color.white.opacity(isAccountSelected ? 1.0 : 0.28), lineWidth: isAccountSelected ? 1.5 : 1))
             } else {
                 Text(acc.initial)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(.white)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 21, height: 21)
                     .background(Color(argbHex: acc.avatarBgColorHex))
                     .clipShape(Circle())
-                    .overlay(Circle().strokeBorder(Color.white.opacity(isAccountSelected ? 1.0 : 0.35), lineWidth: isAccountSelected ? 1.5 : 1))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(isAccountSelected ? 1.0 : 0.28), lineWidth: isAccountSelected ? 1.5 : 1))
             }
         } else {
-            Image(systemName: isAccountSelected ? "person.crop.circle.fill" : "person.crop.circle")
-                .font(.system(size: 20))
-                .foregroundColor(isAccountSelected ? .white : Color(hex: 0x9E9EAF))
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 19, weight: isAccountSelected ? .medium : .regular))
+                .foregroundColor(isAccountSelected ? activeColor : inactiveColor)
         }
     }
 }

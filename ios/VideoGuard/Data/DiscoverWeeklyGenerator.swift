@@ -27,12 +27,13 @@ final class DiscoverWeeklyGenerator {
         lock.lock()
         defer { lock.unlock() }
         
+        let musicPool = MusicContentClassifier.shared.filterMusicOnly(candidatePool)
         let now = Date().timeIntervalSince1970
         if !forceRefresh && cachedWeekly.count >= 15 && (now - lastRefreshTimestamp) < sevenDaysInterval {
             return cachedWeekly
         }
         
-        let generated = generateDiscoverWeekly(candidatePool: candidatePool)
+        let generated = generateDiscoverWeekly(candidatePool: musicPool)
         if !generated.isEmpty {
             if !cachedWeekly.isEmpty {
                 previousWeekly = cachedWeekly
@@ -42,7 +43,7 @@ final class DiscoverWeeklyGenerator {
             saveToStorage()
         }
         
-        return !cachedWeekly.isEmpty ? cachedWeekly : Array(candidatePool.prefix(targetDiscoverSize))
+        return !cachedWeekly.isEmpty ? cachedWeekly : Array(musicPool.prefix(targetDiscoverSize))
     }
     
     private func generateDiscoverWeekly(candidatePool: [VideoItem]) -> [VideoItem] {
@@ -114,11 +115,11 @@ final class DiscoverWeeklyGenerator {
         let decoder = JSONDecoder()
         if let currentData = UserDefaults.standard.data(forKey: keyWeeklyTracks),
            let list = try? decoder.decode([VideoItem].self, from: currentData) {
-            cachedWeekly = list
+            cachedWeekly = MusicContentClassifier.shared.filterMusicOnly(list)
         }
         if let prevData = UserDefaults.standard.data(forKey: keyPreviousTracks),
            let list = try? decoder.decode([VideoItem].self, from: prevData) {
-            previousWeekly = list
+            previousWeekly = MusicContentClassifier.shared.filterMusicOnly(list)
         }
     }
 }

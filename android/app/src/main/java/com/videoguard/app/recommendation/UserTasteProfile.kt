@@ -2,6 +2,7 @@ package com.videoguard.app.recommendation
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.videoguard.app.data.MusicContentClassifier
 import com.videoguard.app.model.VideoItem
 import org.json.JSONArray
 import org.json.JSONObject
@@ -88,6 +89,7 @@ class UserTasteProfile private constructor() {
      * Records a track start event.
      */
     fun recordTrackStarted(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         val artist = extractArtist(track)
         val genre = extractGenre(track)
         val now = System.currentTimeMillis()
@@ -130,6 +132,7 @@ class UserTasteProfile private constructor() {
      * Records a completed track (user listened to >= 85% or natural completion).
      */
     fun recordTrackCompleted(track: VideoItem, isReplay: Boolean = false) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         val artist = extractArtist(track)
         val genre = extractGenre(track)
         val now = System.currentTimeMillis()
@@ -161,6 +164,7 @@ class UserTasteProfile private constructor() {
      * Records a skip. Early skip (< 30s or < 30%) carries heavier penalty.
      */
     fun recordTrackSkipped(track: VideoItem, listenedSec: Float, totalSec: Float) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         val artist = extractArtist(track)
         val genre = extractGenre(track)
         val now = System.currentTimeMillis()
@@ -193,6 +197,7 @@ class UserTasteProfile private constructor() {
      * Records explicit Like.
      */
     fun recordTrackLiked(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         val artist = extractArtist(track)
         val genre = extractGenre(track)
         val now = System.currentTimeMillis()
@@ -250,6 +255,7 @@ class UserTasteProfile private constructor() {
      * Records track added to playlist.
      */
     fun recordTrackAddedToPlaylist(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         val artist = extractArtist(track)
         val genre = extractGenre(track)
         val now = System.currentTimeMillis()
@@ -269,8 +275,9 @@ class UserTasteProfile private constructor() {
      * Enriches profile from imported Spotify playlists.
      */
     fun enrichFromImportedTracks(tracks: List<VideoItem>) {
+        val musicTracks = MusicContentClassifier.filterMusicOnly(tracks)
         val now = System.currentTimeMillis()
-        for (track in tracks) {
+        for (track in musicTracks) {
             val artist = extractArtist(track)
             val genre = extractGenre(track)
             val ta = trackAffinities.getOrPut(track.id) {
@@ -402,7 +409,7 @@ class UserTasteProfile private constructor() {
                 for (i in 0 until artistsArr.length()) {
                     val obj = artistsArr.optJSONObject(i) ?: continue
                     val name = obj.optString("name", "")
-                    if (name.isNotBlank()) {
+                    if (name.isNotBlank() && !MusicContentClassifier.isExplicitNonMusicTitle(name)) {
                         artistAffinities[name] = ArtistAffinity(
                             artistName = name,
                             score = obj.optDouble("score", 0.0),

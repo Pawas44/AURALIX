@@ -1,5 +1,6 @@
 package com.videoguard.app.recommendation
 
+import com.videoguard.app.data.MusicContentClassifier
 import com.videoguard.app.model.VideoItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +33,11 @@ object ListeningHistoryManager {
                 }
             }
 
+            if (!MusicContentClassifier.isMusicContent(track)) {
+                activeSession = null
+                return@launch
+            }
+
             val isReplay = lastPlayedTrackId == track.id
             lastPlayedTrackId = track.id
 
@@ -53,6 +59,7 @@ object ListeningHistoryManager {
      */
     fun onProgressUpdate(currentSec: Float, durationSec: Float) {
         val session = activeSession ?: return
+        if (!MusicContentClassifier.isMusicContent(session.track)) return
         session.lastProgressSec = currentSec
         if (durationSec > 0f) {
             session.durationSec = durationSec
@@ -74,6 +81,7 @@ object ListeningHistoryManager {
      * Dispatched when song finishes naturally.
      */
     fun onTrackCompleted(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         scope.launch {
             val session = activeSession
             if (session != null && session.track.id == track.id) {
@@ -91,6 +99,7 @@ object ListeningHistoryManager {
      * Dispatched when user skips to next/prev track.
      */
     fun onTrackSkipped(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         scope.launch {
             val session = activeSession
             if (session != null && session.track.id == track.id) {
@@ -112,6 +121,7 @@ object ListeningHistoryManager {
      * Dispatched when user likes a track.
      */
     fun onTrackLiked(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         scope.launch {
             UserTasteProfile.get().recordTrackLiked(track)
         }
@@ -121,6 +131,7 @@ object ListeningHistoryManager {
      * Dispatched when user clicks "Not interested" or dislikes.
      */
     fun onTrackNotInterested(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         scope.launch {
             UserTasteProfile.get().recordNotInterested(track)
         }
@@ -130,12 +141,14 @@ object ListeningHistoryManager {
      * Dispatched when user adds track to playlist.
      */
     fun onTrackAddedToPlaylist(track: VideoItem) {
+        if (!MusicContentClassifier.isMusicContent(track)) return
         scope.launch {
             UserTasteProfile.get().recordTrackAddedToPlaylist(track)
         }
     }
 
     private fun evaluateSessionEnd(session: ActiveSession, isNaturalEnd: Boolean) {
+        if (!MusicContentClassifier.isMusicContent(session.track)) return
         if (session.hasCompleted) return
         val ratio = if (session.durationSec > 0f) session.lastProgressSec / session.durationSec else 0f
         if (isNaturalEnd || ratio >= 0.85f) {
