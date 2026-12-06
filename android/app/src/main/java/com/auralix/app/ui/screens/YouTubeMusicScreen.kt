@@ -244,16 +244,7 @@ fun YouTubeMusicScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isActiveSong) Color.White.copy(alpha = 0.11f) else Color.Transparent)
-                                            .then(
-                                                if (isActiveSong) {
-                                                    Modifier.border(
-                                                        1.dp,
-                                                        YTMusicRedAccent.copy(alpha = 0.45f),
-                                                        RoundedCornerShape(12.dp)
-                                                    )
-                                                } else Modifier
-                                            )
+                                            .background(if (isActiveSong) Color.White.copy(alpha = 0.09f) else Color.Transparent)
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -269,15 +260,6 @@ fun YouTubeMusicScreen(
                                                 .size(52.dp)
                                                 .aspectRatio(1f)
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .then(
-                                                    if (isActiveSong) {
-                                                        Modifier.border(
-                                                            1.5.dp,
-                                                            YTMusicRedAccent.copy(alpha = 0.9f),
-                                                            RoundedCornerShape(6.dp)
-                                                        )
-                                                    } else Modifier
-                                                )
                                                 .background(Color(0xFF1F202B))
                                         ) {
                                             AsyncImage(
@@ -304,7 +286,7 @@ fun YouTubeMusicScreen(
                                         ) {
                                             Text(
                                                 text = song.title,
-                                                color = if (isActiveSong) Color(0xFFFF4D6D) else Color.White,
+                                                color = Color.White,
                                                 fontSize = 14.sp,
                                                 fontWeight = if (isActiveSong) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
@@ -949,7 +931,7 @@ fun YouTubeMusicScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = song.title,
-                                        color = if (isActiveCommunity) Color(0xFFFF4D6D) else Color.White,
+                                        color = Color.White,
                                         fontSize = 14.sp,
                                         fontWeight = if (isActiveCommunity) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
@@ -1451,11 +1433,6 @@ private fun AlbumCard(
             modifier = Modifier
                 .size(140.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .then(
-                    if (isActive) {
-                        Modifier.border(1.5.dp, YTMusicRedAccent.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
-                    } else Modifier
-                )
         ) {
             AsyncImage(
                 model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
@@ -1474,7 +1451,7 @@ private fun AlbumCard(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = track.title,
-            color = if (isActive) Color(0xFFFF4D6D) else Color.White,
+            color = Color.White,
             fontSize = 13.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
@@ -1663,11 +1640,6 @@ private fun SpotifyTasteCard(
             modifier = Modifier
                 .size(130.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .then(
-                    if (isActive) {
-                        Modifier.border(1.5.dp, Color(0xFF1DB954), RoundedCornerShape(10.dp))
-                    } else Modifier
-                )
                 .background(Color(0xFF1C1C1C))
         ) {
             AsyncImage(
@@ -1796,7 +1768,7 @@ private fun PlayingEqualizerOverlay(
                         .width(3.dp)
                         .fillMaxHeight(frac.coerceIn(0.25f, 1f))
                         .clip(RoundedCornerShape(1.5.dp))
-                        .background(if (isPlaying) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.85f))
+                        .background(if (isPlaying) Color.White else Color.White.copy(alpha = 0.72f))
                 )
             }
         }
