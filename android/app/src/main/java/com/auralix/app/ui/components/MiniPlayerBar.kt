@@ -79,16 +79,24 @@ fun MiniPlayerBar(
                 .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Album / Video Artwork on the left with slightly rounded corners
-            AsyncImage(
-                model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
-                contentDescription = video.title,
-                contentScale = ContentScale.Crop,
+            // Album / Video Artwork on the left with rounded corners and double-tap like animation
+            DoubleTapLikeArtwork(
+                track = video,
+                heartSize = 24.dp,
+                followTapPosition = false,
+                onSingleTap = onExpand,
                 modifier = Modifier
                     .size(if (isMusic) 44.dp else 52.dp, if (isMusic) 44.dp else 34.dp)
                     .graphicsLayer { alpha = thumbAlpha }
                     .clip(RoundedCornerShape(6.dp))
-            )
+            ) {
+                AsyncImage(
+                    model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Spacer(modifier = Modifier.width(12.dp))
 

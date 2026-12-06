@@ -291,6 +291,10 @@ class MusicPlayerViewModel(
         _uiState.value = _uiState.value.copy(unavailableAlbumTrack = null)
     }
 
+    fun likeTrack(track: VideoItem): Boolean {
+        return UserDataRepository.likeTrack(track)
+    }
+
     fun toggleLike(track: VideoItem) {
         UserDataRepository.toggleLiked(track)
     }

@@ -1002,8 +1002,14 @@ fun MusicPlayerScreen(
                         ) {
                             com.auralix.app.ui.components.DoubleTapLikeArtwork(
                                 track = itemTrack,
-                                heartSize = 46.dp,
+                                heartSize = 86.dp,
+                                followTapPosition = true,
                                 onSingleTap = { showInPlayerLyrics = true },
+                                onLikeAction = { targetTrack ->
+                                    val added = playerViewModel.likeTrack(targetTrack)
+                                    if (isDisliked) isDisliked = false
+                                    added
+                                },
                                 modifier = Modifier
                                     .size(artSize)
                                     .graphicsLayer {
@@ -1119,21 +1125,16 @@ fun MusicPlayerScreen(
                 )
             }
 
-            // Like Button (New Heart icon preserved!)
-            IconButton(
+            // Synchronized animated Heart Like button
+            com.auralix.app.ui.components.AnimatedLikeButton(
+                isLiked = isLiked,
                 onClick = {
                     playerViewModel.toggleLike(track)
                     if (isDisliked) isDisliked = false
                 },
+                iconSize = 22.dp,
                 modifier = Modifier.size(40.dp)
-            ) {
-                Icon(
-                    imageVector = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    contentDescription = "Like",
-                    tint = if (isLiked) Color(0xFF22D3EE) else Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
+            )
         }
 
         // Track Info Row (Song Title & Artist below the action icons)

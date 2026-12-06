@@ -1127,6 +1127,35 @@ object UserDataRepository {
         }
     }
 
+    /**
+     * Idempotent like action (used by double-tap artwork): adds the track to Liked Songs if not already present,
+     * never unlikes an already-liked track, and avoids redundant disk writes or state emissions.
+     *
+     * @return true if the track was newly added to Liked Songs, false if it was already liked.
+     */
+    fun likeTrack(video: VideoItem): Boolean {
+        val current = _playlists.value.toMutableList()
+        val index = current.indexOfFirst { it.id == "liked_videos" }
+        if (index == -1) return false
+
+        val playlist = current[index]
+        if (isLiked(video.id, video.title, video.artist)) {
+            return false
+        }
+
+        if (unlikedVideoIds.remove(video.id)) {
+            saveUnlikedIds()
+        }
+        val videos = playlist.videos.toMutableList().apply {
+            add(0, video)
+        }
+        com.auralix.app.recommendation.ListeningHistoryManager.onTrackLiked(video)
+        current[index] = playlist.copy(videos = videos)
+        _playlists.value = current
+        savePlaylists()
+        return true
+    }
+
     fun toggleLiked(video: VideoItem) {
         val current = _playlists.value.toMutableList()
         val index = current.indexOfFirst { it.id == "liked_videos" }
