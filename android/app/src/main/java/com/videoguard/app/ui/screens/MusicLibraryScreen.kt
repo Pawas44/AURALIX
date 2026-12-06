@@ -143,13 +143,14 @@ fun MusicLibraryScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .height(54.dp)
-                    .background(Color(0xFF030303))
+                    .background(Color.Transparent)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -211,13 +212,13 @@ fun MusicLibraryScreen(
                 }
             }
         },
-        containerColor = Color(0xFF030303),
+        containerColor = Color.Transparent,
         modifier = modifier.fillMaxSize()
     ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
+                .padding(top = paddingValues.calculateTopPadding())
         ) {
             // Category Chips
             item {
@@ -1367,7 +1368,7 @@ fun MusicLibraryScreen(
 
             // Bottom spacing
             item {
-                Spacer(modifier = Modifier.height(90.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
