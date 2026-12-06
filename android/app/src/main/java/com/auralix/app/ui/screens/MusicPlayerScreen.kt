@@ -64,8 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.auralix.app.data.VideoRepository
 import com.auralix.app.model.VideoItem
+import com.auralix.app.ui.viewmodel.MusicPlayerViewModel
 import com.auralix.app.ui.components.AddToPlaylistSheet
 import com.auralix.app.ui.components.DynamicIslandDownloadPill
 import com.auralix.app.ui.components.YouTubeVideoPlayer
@@ -97,8 +99,10 @@ fun MusicPlayerScreen(
     onSwipeDownRelease: (Float) -> Unit = {},
     onChannelClick: ((VideoItem) -> Unit)? = null,
     onAlbumClick: ((com.auralix.app.model.UserPlaylist) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playerViewModel: MusicPlayerViewModel = viewModel()
 ) {
+    val vmState by playerViewModel.uiState.collectAsState()
     val userPlaylists by com.auralix.app.data.UserDataRepository.playlists.collectAsState()
     val isLiked = remember(userPlaylists, track.id, track.title) {
         com.auralix.app.data.UserDataRepository.isLiked(track.id, track.title, track.artist)
@@ -113,8 +117,8 @@ fun MusicPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
     var showMoreOptionsSheet by remember { mutableStateOf(false) }
-    var isResolvingAlbum by remember { mutableStateOf(false) }
-    var unavailableAlbumTrack by remember { mutableStateOf<VideoItem?>(null) }
+    val isResolvingAlbum = vmState.isResolvingAlbum
+    val unavailableAlbumTrack = vmState.unavailableAlbumTrack
     var showAddToPlaylistSheet by remember { mutableStateOf(false) }
     var showListenTogetherSheet by remember { mutableStateOf(false) }
     val isJamActive by com.auralix.app.data.ListenTogetherEngine.isInRoom.collectAsState()
@@ -147,10 +151,7 @@ fun MusicPlayerScreen(
     }
 
     LaunchedEffect(track.id) {
-        val isOffline = com.auralix.app.service.PlaybackController.isOfflineModeActive
-        if (!isOffline) {
-            com.auralix.app.service.PlaybackController.replenishQueueIfNeeded(track)
-        }
+        playerViewModel.replenishQueueIfNeeded(track)
     }
 
     // Audio Visualizer waveform animation
@@ -195,25 +196,17 @@ fun MusicPlayerScreen(
     val maxSeconds = if (duration > 0f) duration else 100f
     val sliderProgress = (currentSeconds / maxSeconds).coerceIn(0f, 1f)
 
-    var lyricsResult by remember(track.id) { mutableStateOf<com.auralix.app.data.LyricsResult?>(null) }
-    var isLoadingLyrics by remember(track.id) { mutableStateOf(false) }
+    val lyricsResult = vmState.lyricsResult
+    val isLoadingLyrics = vmState.isLoadingLyrics
     var showInPlayerLyrics by remember { mutableStateOf(false) }
 
     LaunchedEffect(context) {
-        com.auralix.app.data.LyricsOffsetManager.init(context)
+        playerViewModel.initLyricsPrefs(context)
     }
 
-    var romanizeMode by remember {
-        mutableStateOf(com.auralix.app.data.LyricsOffsetManager.getRomanizeMode())
-    }
+    val romanizeMode = vmState.romanizeMode
     val onCycleRomanizeMode = {
-        val nextMode = when (romanizeMode) {
-            com.auralix.app.data.LyricsRomanizeMode.BOTH -> com.auralix.app.data.LyricsRomanizeMode.ROMANIZED
-            com.auralix.app.data.LyricsRomanizeMode.ROMANIZED -> com.auralix.app.data.LyricsRomanizeMode.NATIVE
-            com.auralix.app.data.LyricsRomanizeMode.NATIVE -> com.auralix.app.data.LyricsRomanizeMode.BOTH
-        }
-        romanizeMode = nextMode
-        com.auralix.app.data.LyricsOffsetManager.setRomanizeMode(nextMode)
+        val nextMode = playerViewModel.cycleRomanizeMode()
         val toastMsg = when (nextMode) {
             com.auralix.app.data.LyricsRomanizeMode.BOTH -> "Lyrics: Original + Romanized"
             com.auralix.app.data.LyricsRomanizeMode.ROMANIZED -> "Lyrics: Romanized only"
@@ -221,56 +214,22 @@ fun MusicPlayerScreen(
         }
         android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
     }
-    var lyricsOffsetMs by remember(track.id) {
-        mutableLongStateOf(com.auralix.app.data.LyricsOffsetManager.getOffsetMs(track.id))
-    }
+    val lyricsOffsetMs = vmState.lyricsOffsetMs
     var showSyncTuner by remember { mutableStateOf(false) }
-    var showWrongLyricsDialog by remember { mutableStateOf(false) }
-    var customLyricsQuery by remember { mutableStateOf("") }
-    var isSearchingCustomLyrics by remember { mutableStateOf(false) }
-    var customLyricsResults by remember { mutableStateOf<List<com.auralix.app.data.LyricsSearchResultItem>>(emptyList()) }
+    val showWrongLyricsDialog = vmState.showWrongLyricsDialog
+    val customLyricsQuery = vmState.customLyricsQuery
+    val isSearchingCustomLyrics = vmState.isSearchingCustomLyrics
+    val customLyricsResults = vmState.customLyricsResults
     var lyricsRetryTrigger by remember(track.id) { mutableStateOf(0) }
     var showMatchSourceSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(track.id, lyricsRetryTrigger) {
-        lyricsOffsetMs = com.auralix.app.data.LyricsOffsetManager.getOffsetMs(track.id)
-        isLoadingLyrics = true
-        lyricsResult = null
-        try {
-            lyricsResult = com.auralix.app.data.LyricsEngine.getLyrics(
-                trackTitle = track.originalTitle.ifBlank { track.title },
-                artistName = track.originalArtist.ifBlank { track.artist },
-                durationSeconds = duration.toInt(),
-                videoId = track.id,
-                context = context,
-                description = track.description,
-                channelName = track.channelName,
-                album = track.album
-            )
-        } catch (e: Exception) {
-            lyricsResult = null
-        }
-        isLoadingLyrics = false
+        playerViewModel.loadLyricsForTrack(track, duration.toInt(), context)
     }
 
     // If initial fetch had no duration and found no lyrics, retry once actual player duration loads
     LaunchedEffect(track.id, duration > 15f) {
-        if (duration > 15f && !isLoadingLyrics && lyricsResult == null) {
-            isLoadingLyrics = true
-            try {
-                lyricsResult = com.auralix.app.data.LyricsEngine.getLyrics(
-                    trackTitle = track.originalTitle.ifBlank { track.title },
-                    artistName = track.originalArtist.ifBlank { track.artist },
-                    durationSeconds = duration.toInt(),
-                    videoId = track.id,
-                    context = context,
-                    description = track.description,
-                    channelName = track.channelName,
-                    album = track.album
-                )
-            } catch (e: Exception) {}
-            isLoadingLyrics = false
-        }
+        playerViewModel.retryLyricsIfDurationLoaded(track, duration, context)
     }
 
     val activeQueue = remember(liveQueue, track.id) {
@@ -328,7 +287,7 @@ fun MusicPlayerScreen(
                     val settledTrack = safeActiveQueue[settledPage]
                     if (settledTrack.id != track.id) {
                         try {
-                            com.auralix.app.service.PlaybackController.playTrack(settledTrack, safeActiveQueue, preserveQueueMode = true)
+                            playerViewModel.playTrackFromCarousel(settledTrack, safeActiveQueue)
                         } catch (e: Exception) {
                             e.printStackTrace()
                         }
@@ -560,7 +519,7 @@ fun MusicPlayerScreen(
                                 .size(18.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.15f))
-                                .clickable { com.auralix.app.service.PlaybackController.setSleepTimer(null) },
+                                .clickable { playerViewModel.clearSleepTimer() },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -843,14 +802,13 @@ fun MusicPlayerScreen(
                                 lyricsOffsetMs = lyricsOffsetMs,
                                 romanizeMode = romanizeMode,
                                 onSeekTo = { posSec ->
-                                    com.auralix.app.service.PlaybackController.seekTo(posSec)
+                                    playerViewModel.seekTo(posSec)
                                 },
                                 onRetry = {
                                     lyricsRetryTrigger++
                                 },
                                 onSearchManually = {
-                                    customLyricsQuery = track.title
-                                    showWrongLyricsDialog = true
+                                    playerViewModel.openManualLyricsSearch(track.title)
                                 },
                                 onCreateLyricsCard = { lines ->
                                     selectedLyricsLinesForCard = lines
@@ -920,19 +878,7 @@ fun MusicPlayerScreen(
                                         .background(Color.Black.copy(alpha = 0.55f))
                                         .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
                                         .clickable {
-                                            val bestArtist = com.auralix.app.data.LyricsEngine.extractBestArtist(
-                                                title = track.title,
-                                                artist = track.artist.ifBlank { track.channelName },
-                                                description = track.description
-                                            )
-                                            val cleanTitle = com.auralix.app.data.LyricsEngine.cleanTrackNameRaw(track.title).ifBlank { track.title }
-                                            customLyricsQuery = if (bestArtist.isNotBlank()) "$cleanTitle $bestArtist".trim() else cleanTitle
-                                            showWrongLyricsDialog = true
-                                            scope.launch {
-                                                isSearchingCustomLyrics = true
-                                                customLyricsResults = com.auralix.app.data.LyricsOffsetManager.searchAlternativeLyrics(customLyricsQuery)
-                                                isSearchingCustomLyrics = false
-                                            }
+                                            playerViewModel.openWrongLyricsDialog(track)
                                         }
                                         .padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
@@ -960,11 +906,11 @@ fun MusicPlayerScreen(
                                 ) {
                                     // -0.5s
                                     TunerButton("-0.5s") {
-                                        lyricsOffsetMs = com.auralix.app.data.LyricsOffsetManager.adjustOffsetMs(track.id, -500L)
+                                        playerViewModel.adjustLyricsOffset(track.id, -500L)
                                     }
                                     // -0.1s
                                     TunerButton("-0.1s") {
-                                        lyricsOffsetMs = com.auralix.app.data.LyricsOffsetManager.adjustOffsetMs(track.id, -100L)
+                                        playerViewModel.adjustLyricsOffset(track.id, -100L)
                                     }
 
                                     // Offset Display Badge
@@ -985,11 +931,11 @@ fun MusicPlayerScreen(
 
                                     // +0.1s
                                     TunerButton("+0.1s") {
-                                        lyricsOffsetMs = com.auralix.app.data.LyricsOffsetManager.adjustOffsetMs(track.id, 100L)
+                                        playerViewModel.adjustLyricsOffset(track.id, 100L)
                                     }
                                     // +0.5s
                                     TunerButton("+0.5s") {
-                                        lyricsOffsetMs = com.auralix.app.data.LyricsOffsetManager.adjustOffsetMs(track.id, 500L)
+                                        playerViewModel.adjustLyricsOffset(track.id, 500L)
                                     }
 
                                     if (lyricsOffsetMs != 0L) {
@@ -998,8 +944,7 @@ fun MusicPlayerScreen(
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(Color.Red.copy(alpha = 0.20f))
                                                 .clickable {
-                                                    com.auralix.app.data.LyricsOffsetManager.resetOffset(track.id)
-                                                    lyricsOffsetMs = 0L
+                                                    playerViewModel.resetLyricsOffset(track.id)
                                                 }
                                                 .padding(horizontal = 6.dp, vertical = 4.dp)
                                         ) {
@@ -1144,7 +1089,7 @@ fun MusicPlayerScreen(
 
             IconButton(
                 onClick = {
-                    com.auralix.app.data.UserDataRepository.startDownload(context, track)
+                    playerViewModel.downloadTrack(context, track)
                 },
                 modifier = Modifier.size(40.dp)
             ) {
@@ -1177,7 +1122,7 @@ fun MusicPlayerScreen(
             // Like Button (New Heart icon preserved!)
             IconButton(
                 onClick = {
-                    com.auralix.app.data.UserDataRepository.toggleLiked(track)
+                    playerViewModel.toggleLike(track)
                     if (isDisliked) isDisliked = false
                 },
                 modifier = Modifier.size(40.dp)
@@ -1320,7 +1265,7 @@ fun MusicPlayerScreen(
                             isUserScrubbing = false
                             optimisticScrubTarget = committed
                             optimisticScrubTimeMs = System.currentTimeMillis()
-                            com.auralix.app.service.PlaybackController.seekTo(committed)
+                            playerViewModel.seekTo(committed)
                         }
                     },
                 contentAlignment = Alignment.CenterStart
@@ -1391,7 +1336,7 @@ fun MusicPlayerScreen(
                         color = if (isShuffle) Color(0xFF22D3EE).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
                         shape = CircleShape
                     )
-                    .clickable { com.auralix.app.service.PlaybackController.toggleShuffle() },
+                    .clickable { playerViewModel.toggleShuffle() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1448,7 +1393,7 @@ fun MusicPlayerScreen(
                         color = if (isRepeat) Color(0xFF22D3EE).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f),
                         shape = CircleShape
                     )
-                    .clickable { com.auralix.app.service.PlaybackController.toggleLoop() },
+                    .clickable { playerViewModel.toggleLoop() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1609,21 +1554,7 @@ fun MusicPlayerScreen(
                     subtitle = albumSubtitle,
                     onClick = {
                         showMoreOptionsSheet = false
-                        isResolvingAlbum = true
-                        scope.launch {
-                            val resolved = com.auralix.app.data.AlbumDataRepository.resolveAlbumForTrack(track)
-                            isResolvingAlbum = false
-                            if (resolved != null) {
-                                val playlist = com.auralix.app.data.AlbumDataRepository.toUserPlaylist(resolved)
-                                if (onAlbumClick != null) {
-                                    onAlbumClick(playlist)
-                                } else {
-                                    unavailableAlbumTrack = track
-                                }
-                            } else {
-                                unavailableAlbumTrack = track
-                            }
-                        }
+                        playerViewModel.openAlbumForTrack(track, onAlbumClick)
                     }
                 )
 
@@ -1687,7 +1618,7 @@ fun MusicPlayerScreen(
     }
 
     if (isResolvingAlbum) {
-        androidx.compose.ui.window.Dialog(onDismissRequest = { isResolvingAlbum = false }) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { playerViewModel.cancelAlbumResolution() }) {
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = Color(0xF514151E),
@@ -1749,7 +1680,7 @@ fun MusicPlayerScreen(
         val rawAlbum = relTrack.album.trim()
         val isSingle = rawAlbum.equals("Single", ignoreCase = true)
         AlertDialog(
-            onDismissRequest = { unavailableAlbumTrack = null },
+            onDismissRequest = { playerViewModel.dismissUnavailableAlbum() },
             containerColor = Color(0xFF1B1C28),
             shape = RoundedCornerShape(18.dp),
             title = {
@@ -1811,7 +1742,7 @@ fun MusicPlayerScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { unavailableAlbumTrack = null }) {
+                TextButton(onClick = { playerViewModel.dismissUnavailableAlbum() }) {
                     Text("Close", color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
                 }
             }
@@ -1821,8 +1752,7 @@ fun MusicPlayerScreen(
     if (showWrongLyricsDialog) {
         ModalBottomSheet(
             onDismissRequest = {
-                showWrongLyricsDialog = false
-                customLyricsResults = emptyList()
+                playerViewModel.closeWrongLyricsDialog()
             },
             containerColor = Color(0xFF161722)
         ) {
@@ -1841,20 +1771,14 @@ fun MusicPlayerScreen(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = customLyricsQuery,
-                    onValueChange = { customLyricsQuery = it },
+                    onValueChange = { playerViewModel.updateCustomLyricsQuery(it) },
                     placeholder = { Text("Search song or artist name...", color = Color.Gray, fontSize = 13.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
                         IconButton(
                             onClick = {
-                                if (customLyricsQuery.isNotBlank()) {
-                                    scope.launch {
-                                        isSearchingCustomLyrics = true
-                                        customLyricsResults = com.auralix.app.data.LyricsOffsetManager.searchAlternativeLyrics(customLyricsQuery)
-                                        isSearchingCustomLyrics = false
-                                    }
-                                }
+                                playerViewModel.searchAlternativeLyrics(customLyricsQuery)
                             }
                         ) {
                             Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF3EA6FF))
@@ -1882,10 +1806,7 @@ fun MusicPlayerScreen(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
-                                        val parsed = com.auralix.app.data.LyricsEngine.parseCustomLrc(item.syncedLyrics, item.plainLyrics)
-                                        lyricsResult = parsed
-                                        com.auralix.app.data.LyricsEngine.saveLyricsToDisk(context, track.id, parsed, isUserSelected = true)
-                                        showWrongLyricsDialog = false
+                                        playerViewModel.selectCustomLyrics(context, track.id, item)
                                         android.widget.Toast.makeText(context, "Lyrics updated!", android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                     .padding(vertical = 10.dp, horizontal = 8.dp),

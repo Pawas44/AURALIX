@@ -81,6 +81,7 @@ dependencies {
     implementation(libs.play.services.cast.framework)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)
     debugImplementation(libs.androidx.ui.test.manifest)
 }

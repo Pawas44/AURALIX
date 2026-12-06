@@ -1,0 +1,102 @@
+name: Release Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: 'Optional release tag (e.g. v1.0.305). Leave blank for auto-increment.'
+        required: false
+        default: ''
+  workflow_run:
+    workflows: [ "CI Build" ]
+    types: [ completed ]
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  release-android:
+    name: Publish Android APK Release
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
+
+      - name: Compute Monotonic Release Version
+        id: version
+        run: |
+          BASE_OFFSET=300
+          AUTO_CODE=$((BASE_OFFSET + ${{ github.run_number }}))
+          INPUT_TAG="${{ github.event.inputs.version_tag }}"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+            VER_NAME="${INPUT_TAG#v}"
+            VER_CODE="${VER_NAME##*.}"
+            if ! [[ "$VER_CODE" =~ ^[0-9]+$ ]]; then
+              VER_CODE="$AUTO_CODE"
+            fi
+          else
+            VER_CODE="$AUTO_CODE"
+            VER_NAME="1.0.${VER_CODE}"
+            TAG="v${VER_NAME}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+
+      - name: Run Unit Tests & Build Release-Versioned APK
+        run: |
+          cd android
+          ./gradlew testDebugUnitTest assembleDebug \
+            -PversionCode=${{ steps.version.outputs.version_code }} \
+            -PversionName=${{ steps.version.outputs.version_name }} \
+            --stacktrace
+
+      - name: Publish Android APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          APK_FILE=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "$APK_FILE" AURALIX.apk
+          ls -lh AURALIX.apk
+
+          {
+            echo "### 🚀 What's New in AURALIX $TAG"
+            echo "- **👥 Listen Together (Live Jam)**: Real-time collaborative listening with friends! Join or host a jam session directly from the player or account sheet."
+            echo "- **⚡ Seamless In-Place APK Upgrades**: Signed with consistent release keystore and monotonically increasing version codes."
+            echo "- **🔄 Auto In-App Update Engine**: Automatic update prompt with background download, progress indicator, and in-place installation."
+            echo "- **🎛️ Studio Equalizer & Reverb**: 10-band ISO equalizer, Bass Boost, 3D Virtualizer, and auxiliary/environmental reverb."
+            echo "- **🎤 Real-Time Synchronized Lyrics**: Luminous line highlighting, tap-to-seek, LRCLIB sync, and timing offset tuning."
+            echo "- **🧠 Smart Music Recommendations**: Local taste profile with Discover Weekly, Daily Mixes, and strict Music/Video separation."
+            echo "- **📥 Direct Download**: [AURALIX.apk (Android)](https://github.com/${{ github.repository }}/releases/download/$TAG/AURALIX.apk)"
+          } > release_notes.md
+
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG exists. Uploading AURALIX.apk..."
+            gh release upload "$TAG" AURALIX.apk --clobber --repo "${{ github.repository }}"
+          else
+            echo "Creating release $TAG with AURALIX.apk..."
+            gh release create "$TAG" AURALIX.apk \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}" \
+              --title "AURALIX $TAG" \
+              --notes-file release_notes.md \
+              --latest
+          fi
+          echo "Android APK released successfully!"

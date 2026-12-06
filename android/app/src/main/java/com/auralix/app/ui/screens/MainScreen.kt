@@ -52,6 +52,7 @@ import com.auralix.app.ui.components.MiniPlayerBar
 import com.auralix.app.ui.components.PlayerControlsOverlay
 import com.auralix.app.ui.components.TopBar
 import com.auralix.app.ui.components.YouTubeVideoPlayer
+import com.auralix.app.ui.navigation.AppNavigationController
 import com.auralix.app.ui.theme.YouTubeDarkBg
 import com.auralix.app.ui.theme.YTMusicBlack
 
@@ -60,18 +61,32 @@ import com.auralix.app.ui.theme.YTMusicBlack
 fun MainScreen() {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("auralix_prefs", android.content.Context.MODE_PRIVATE) }
-    var appMode by remember {
+    val navController = remember(prefs) {
         val saved = prefs.getString("user_preferred_app_mode", AppMode.YOUTUBE_MUSIC.name)
-        mutableStateOf(try { AppMode.valueOf(saved ?: AppMode.YOUTUBE_MUSIC.name) } catch (e: Exception) { AppMode.YOUTUBE_MUSIC })
+        val initialMode = try { AppMode.valueOf(saved ?: AppMode.YOUTUBE_MUSIC.name) } catch (_: Exception) { AppMode.YOUTUBE_MUSIC }
+        AppNavigationController(initialMode = initialMode)
     }
+    val navState by navController.state.collectAsState()
+    val appMode = navState.appMode
+    val selectedYTTab = navState.selectedYTTab
+    val selectedMusicTab = navState.selectedMusicTab
+    val homeScrollToTopTrigger = navState.homeScrollToTopTrigger
+    val isFullscreen = navState.isFullscreen
+    val isPlayerExpanded = navState.isPlayerExpanded
+    val isSearchActive = navState.isSearchActive
+    val isJamActive = navState.isJamActive
+    val isSupportActive = navState.isSupportActive
+    val isLibraryActive = navState.isLibraryActive
+    val showAccountSheet = navState.showAccountSheet
+    val showGoogleAuthDialog = navState.showGoogleAuthDialog
+    val showSettingsSheet = navState.showSettingsSheet
+    val showCastSheet = navState.showCastSheet
+    val activeChannelVideo = navState.activeChannelVideo
+    val activePlaylist = navState.activePlaylist
 
     LaunchedEffect(appMode) {
         prefs.edit().putString("user_preferred_app_mode", appMode.name).apply()
     }
-
-    var selectedYTTab by remember { mutableStateOf(YouTubeTab.HOME) }
-    var selectedMusicTab by remember { mutableStateOf(YouTubeMusicTab.HOME) }
-    var homeScrollToTopTrigger by remember { mutableStateOf(0) }
 
     val currentVideo by PlaybackController.currentTrack.collectAsState()
     val isPlaying by PlaybackController.isPlaying.collectAsState()
@@ -80,15 +95,6 @@ fun MainScreen() {
     val duration by PlaybackController.durationSeconds.collectAsState()
 
     val activity = context as? Activity
-    var isFullscreen by rememberSaveable { mutableStateOf(false) }
-    var isPlayerExpanded by remember { mutableStateOf(false) }
-    var isSearchActive by remember { mutableStateOf(false) }
-    var isJamActive by remember { mutableStateOf(false) }
-    var isSupportActive by remember { mutableStateOf(false) }
-    var isLibraryActive by remember { mutableStateOf(false) }
-    var showAccountSheet by remember { mutableStateOf(false) }
-    var showGoogleAuthDialog by remember { mutableStateOf(false) }
-    var showCastSheet by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -104,7 +110,7 @@ fun MainScreen() {
 
     LaunchedEffect(isPlayerExpanded, currentVideo?.id) {
         if (currentVideo == null) {
-            isPlayerExpanded = false
+            navController.setPlayerExpanded(false)
             playerExpandFraction.snapTo(0f)
         } else if (!isDraggingPlayer) {
             playerExpandFraction.animateTo(
@@ -119,7 +125,7 @@ fun MainScreen() {
 
     val snapPlayerTo: (Boolean, Float) -> Unit = { expand, velocityY ->
         isDraggingPlayer = false
-        isPlayerExpanded = expand
+        navController.setPlayerExpanded(expand)
         coroutineScope.launch {
             playerExpandFraction.animateTo(
                 targetValue = if (expand) 1f else 0f,
@@ -176,22 +182,16 @@ fun MainScreen() {
     // Automatically exit fullscreen if player is collapsed or mode is changed
     LaunchedEffect(isPlayerExpanded, appMode) {
         if (!isPlayerExpanded || appMode != AppMode.YOUTUBE) {
-            if (isFullscreen) isFullscreen = false
+            if (isFullscreen) navController.setFullscreen(false)
         }
     }
-
-    // Channel page & Playlist page navigation states
-    var activeChannelVideo by remember { mutableStateOf<VideoItem?>(null) }
-    var activePlaylist by remember { mutableStateOf<UserPlaylist?>(null) }
-    var reopenPlayerOnAlbumBack by remember { mutableStateOf(false) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
 
     // 1-Click incoming shared playlist handler
     val sharedIncomingPlaylist by com.auralix.app.MainActivity.incomingSharedPlaylist.collectAsState()
     LaunchedEffect(sharedIncomingPlaylist) {
         val pl = sharedIncomingPlaylist
         if (pl != null) {
-            activePlaylist = pl
+            navController.openPlaylist(pl)
             com.auralix.app.MainActivity.incomingSharedPlaylist.value = null
         }
     }
@@ -201,47 +201,14 @@ fun MainScreen() {
     LaunchedEffect(clipboardPlaylist) {
         val pl = clipboardPlaylist
         if (pl != null) {
-            activePlaylist = pl
+            navController.openPlaylist(pl)
             com.auralix.app.MainActivity.clipboardSharedPlaylist.value = null
         }
     }
 
     // Mode-aware back button handling
-    BackHandler(
-        enabled = isFullscreen || isPlayerExpanded || isSearchActive || isJamActive || isSupportActive || isLibraryActive || showAccountSheet ||
-                showGoogleAuthDialog || activeChannelVideo != null || activePlaylist != null ||
-                (appMode == AppMode.YOUTUBE && selectedYTTab != YouTubeTab.HOME) ||
-                (appMode == AppMode.YOUTUBE_MUSIC && selectedMusicTab != YouTubeMusicTab.HOME)
-    ) {
-        if (showGoogleAuthDialog) {
-            showGoogleAuthDialog = false
-        } else if (showAccountSheet) {
-            showAccountSheet = false
-        } else if (isFullscreen) {
-            isFullscreen = false
-        } else if (isPlayerExpanded) {
-            isPlayerExpanded = false
-        } else if (activePlaylist != null) {
-            activePlaylist = null
-            if (reopenPlayerOnAlbumBack) {
-                reopenPlayerOnAlbumBack = false
-                isPlayerExpanded = true
-            }
-        } else if (activeChannelVideo != null) {
-            activeChannelVideo = null
-        } else if (isSearchActive) {
-            isSearchActive = false
-        } else if (isJamActive) {
-            isJamActive = false
-        } else if (isSupportActive) {
-            isSupportActive = false
-        } else if (isLibraryActive) {
-            isLibraryActive = false
-        } else if (appMode == AppMode.YOUTUBE && selectedYTTab != YouTubeTab.HOME) {
-            selectedYTTab = YouTubeTab.HOME
-        } else if (appMode == AppMode.YOUTUBE_MUSIC && selectedMusicTab != YouTubeMusicTab.HOME) {
-            selectedMusicTab = YouTubeMusicTab.HOME
-        }
+    BackHandler(enabled = navState.canHandleBack) {
+        navController.handleBack()
     }
 
     val isMusic = appMode == AppMode.YOUTUBE_MUSIC
@@ -346,13 +313,13 @@ fun MainScreen() {
                         onSeekTo = { PlaybackController.seekTo(it) },
                         onCollapse = {
                             if (isFullscreen) {
-                                isFullscreen = false
+                                navController.setFullscreen(false)
                             } else {
                                 collapsePlayerWithAnimation()
                             }
                         },
                         isFullscreen = isFullscreen,
-                        onToggleFullscreen = { isFullscreen = !isFullscreen },
+                        onToggleFullscreen = { navController.toggleFullscreen() },
                         onSwipeDownDelta = onSwipeDownDelta,
                         onSwipeDownRelease = onSwipeDownRelease,
                         modifier = Modifier.fillMaxSize()
@@ -373,63 +340,36 @@ fun MainScreen() {
                         .statusBarsPadding()
                         .padding(top = 8.dp, bottom = 4.dp),
                     onOpenDownloads = {
-                        activePlaylist = com.auralix.app.model.UserPlaylist(
-                            id = "downloads",
-                            title = "Downloads",
-                            description = "Offline downloaded tracks",
-                            videos = emptyList(),
-                            iconType = "download"
-                        )
+                        navController.openDownloads()
                     }
                 )
             }
 
             // Mode-Aware Top Bar (shown on Feed / Home tabs when no child overlay is active)
-            if (!isSearchActive && !isSupportActive && !isLibraryActive && activeChannelVideo == null && activePlaylist == null) {
-                if ((appMode == AppMode.YOUTUBE && selectedYTTab != YouTubeTab.YOU) ||
-                    (appMode == AppMode.YOUTUBE_MUSIC && selectedMusicTab != YouTubeMusicTab.LIBRARY)
-                ) {
-                    TopBar(
-                        currentMode = appMode,
-                        onModeChanged = { newMode ->
-                            appMode = newMode
-                        },
-                        onTitleClick = {
-                            val wasAlreadyOnHome = if (appMode == AppMode.YOUTUBE) {
-                                selectedYTTab == YouTubeTab.HOME
-                            } else {
-                                selectedMusicTab == YouTubeMusicTab.HOME
-                            }
-                            if (wasAlreadyOnHome) {
-                                homeScrollToTopTrigger++
-                            } else {
-                                if (appMode == AppMode.YOUTUBE) {
-                                    selectedYTTab = YouTubeTab.HOME
-                                } else {
-                                    selectedMusicTab = YouTubeMusicTab.HOME
-                                }
-                            }
-                        },
-                        onSearchClick = {
-                            isSearchActive = true
-                        },
-                        isBackgroundPlay = isBackgroundPlay,
-                        onToggleBackgroundPlay = {
-                            PlaybackController.toggleBackgroundPlay()
-                        },
-                        onAccountClick = {
-                            if (appMode == AppMode.YOUTUBE) {
-                                selectedYTTab = YouTubeTab.YOU
-                            } else {
-                                showAccountSheet = true
-                            }
-                        },
-                        onSettingsClick = {
-                            showSettingsSheet = true
-                        },
-                        hasTopDownloadBanner = hasActiveDownload && !isPlayerExpanded
-                    )
-                }
+            if (navState.shouldShowTopBar) {
+                TopBar(
+                    currentMode = appMode,
+                    onModeChanged = { newMode ->
+                        navController.setAppMode(newMode)
+                    },
+                    onTitleClick = {
+                        navController.onTopBarTitleClicked()
+                    },
+                    onSearchClick = {
+                        navController.setSearchActive(true)
+                    },
+                    isBackgroundPlay = isBackgroundPlay,
+                    onToggleBackgroundPlay = {
+                        PlaybackController.toggleBackgroundPlay()
+                    },
+                    onAccountClick = {
+                        navController.onAccountTabOrSheetClicked(fromBottomNav = false)
+                    },
+                    onSettingsClick = {
+                        navController.setSettingsSheetVisible(true)
+                    },
+                    hasTopDownloadBanner = hasActiveDownload && !isPlayerExpanded
+                )
             }
 
             // Main Content Area (Weight 1f)
@@ -441,63 +381,59 @@ fun MainScreen() {
                 when {
                     activePlaylist != null -> {
                         PlaylistDetailScreen(
-                            playlistId = activePlaylist!!.id,
+                            playlistId = activePlaylist.id,
                             initialPlaylist = activePlaylist,
                             onBack = {
-                                activePlaylist = null
-                                if (reopenPlayerOnAlbumBack) {
-                                    reopenPlayerOnAlbumBack = false
-                                    isPlayerExpanded = true
-                                }
+                                navController.closePlaylist()
                             },
                             onVideoSelected = { video, queue ->
                                 try {
-                                    reopenPlayerOnAlbumBack = false
+                                    navController.clearReopenPlayerFlag()
                                     PlaybackController.playTrack(video, queue)
-                                    isPlayerExpanded = true
+                                    navController.setPlayerExpanded(true)
                                 } catch (e: Exception) {
                                     android.util.Log.e("MainScreen", "Error playing track", e)
                                 }
                             },
                             onAlbumClick = { albumPlaylist ->
-                                activePlaylist = albumPlaylist
+                                navController.openPlaylist(albumPlaylist)
                             }
                         )
                     }
                     activeChannelVideo != null -> {
                         ChannelScreen(
-                            channelName = activeChannelVideo!!.channelName,
-                            channelAvatarUrl = activeChannelVideo!!.channelAvatarUrl,
-                            subscriberCount = activeChannelVideo!!.subscriberCount,
-                            onBack = { activeChannelVideo = null },
+                            channelName = activeChannelVideo.channelName,
+                            channelAvatarUrl = activeChannelVideo.channelAvatarUrl,
+                            subscriberCount = activeChannelVideo.subscriberCount,
+                            onBack = { navController.closeChannel() },
                             onVideoSelected = { video, queue ->
                                 PlaybackController.playTrack(video, queue)
-                                isPlayerExpanded = true
+                                navController.setPlayerExpanded(true)
                             },
                             onPlaylistClick = { playlist ->
-                                activePlaylist = playlist
+                                navController.openPlaylist(playlist)
                             }
                         )
                     }
                     isSearchActive -> {
                         SearchScreen(
                             currentMode = appMode,
-                            onBack = { isSearchActive = false },
+                            onBack = { navController.setSearchActive(false) },
                             onVideoSelected = { video, queue ->
                                 PlaybackController.playTrack(video, queue)
-                                isPlayerExpanded = true
+                                navController.setPlayerExpanded(true)
                             },
                             onPlaylistClick = { pl ->
-                                activePlaylist = pl
+                                navController.openPlaylist(pl)
                             },
                             onChannelClick = { video ->
-                                activeChannelVideo = video
+                                navController.openChannel(video)
                             }
                         )
                     }
                     isJamActive -> {
                         ListenTogetherScreen(
-                            onBack = { isJamActive = false }
+                            onBack = { navController.closeJam() }
                         )
                     }
                     isSupportActive -> {
@@ -507,13 +443,13 @@ fun MainScreen() {
                         MusicLibraryScreen(
                             onTrackSelected = { track, queue ->
                                 PlaybackController.playTrack(track, queue)
-                                isPlayerExpanded = true
+                                navController.setPlayerExpanded(true)
                             },
                             onPlaylistClick = { playlist ->
-                                activePlaylist = playlist
+                                navController.openPlaylist(playlist)
                             },
-                            onOpenSearch = { isSearchActive = true },
-                            onOpenAccountSheet = { showAccountSheet = true }
+                            onOpenSearch = { navController.setSearchActive(true) },
+                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
                         )
                     }
                     else -> {
@@ -524,27 +460,27 @@ fun MainScreen() {
                                         YouScreen(
                                             onVideoSelected = { video, queue ->
                                                 PlaybackController.playTrack(video, queue)
-                                                isPlayerExpanded = true
+                                                navController.setPlayerExpanded(true)
                                             },
                                             onPlaylistClick = { playlist ->
-                                                activePlaylist = playlist
+                                                navController.openPlaylist(playlist)
                                             },
-                                            onOpenSearch = { isSearchActive = true },
-                                            onOpenAccountSheet = { showAccountSheet = true },
-                                            onSignInClick = { showGoogleAuthDialog = true }
+                                            onOpenSearch = { navController.setSearchActive(true) },
+                                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) },
+                                            onSignInClick = { navController.setGoogleAuthDialogVisible(true) }
                                         )
                                     }
                                     else -> {
                                         YouTubeFeedScreen(
                                             onVideoSelected = { video, queue ->
                                                 PlaybackController.playTrack(video, queue)
-                                                isPlayerExpanded = true
+                                                navController.setPlayerExpanded(true)
                                             },
                                             onSwitchToMusic = {
-                                                appMode = AppMode.YOUTUBE_MUSIC
+                                                navController.setAppMode(AppMode.YOUTUBE_MUSIC)
                                             },
                                             onChannelClick = { video ->
-                                                activeChannelVideo = video
+                                                navController.openChannel(video)
                                             },
                                             scrollToTopTrigger = homeScrollToTopTrigger
                                         )
@@ -557,23 +493,23 @@ fun MainScreen() {
                                         MusicLibraryScreen(
                                             onTrackSelected = { track, queue ->
                                                 PlaybackController.playTrack(track, queue)
-                                                isPlayerExpanded = true
+                                                navController.setPlayerExpanded(true)
                                             },
                                             onPlaylistClick = { playlist ->
-                                                activePlaylist = playlist
+                                                navController.openPlaylist(playlist)
                                             },
-                                            onOpenSearch = { isSearchActive = true },
-                                            onOpenAccountSheet = { showAccountSheet = true }
+                                            onOpenSearch = { navController.setSearchActive(true) },
+                                            onOpenAccountSheet = { navController.setAccountSheetVisible(true) }
                                         )
                                     }
                                     else -> {
                                         YouTubeMusicScreen(
                                             onTrackSelected = { track, queue ->
                                                 PlaybackController.playTrack(track, queue)
-                                                isPlayerExpanded = true
+                                                navController.setPlayerExpanded(true)
                                             },
                                             onPlaylistClick = { playlist ->
-                                                activePlaylist = playlist
+                                                navController.openPlaylist(playlist)
                                             },
                                             scrollToTopTrigger = homeScrollToTopTrigger
                                         )
@@ -655,7 +591,7 @@ fun MainScreen() {
                         onExpand = { snapPlayerTo(true, 0f) },
                         onPlayPauseToggle = { PlaybackController.togglePlayPause() },
                         onClose = { PlaybackController.stop() },
-                        onCastClick = { showCastSheet = true }
+                        onCastClick = { navController.setCastSheetVisible(true) }
                     )
                 }
             }
@@ -678,98 +614,14 @@ fun MainScreen() {
                     isJamActive = isJamActive,
                     isSupportActive = isSupportActive,
                     isLibraryActive = isLibraryActive,
-                    onHomeClick = {
-                        val wasAlreadyOnHome = if (appMode == AppMode.YOUTUBE) {
-                            !isSearchActive && !isJamActive && !isSupportActive && !isLibraryActive && activeChannelVideo == null && activePlaylist == null && selectedYTTab == YouTubeTab.HOME
-                        } else {
-                            !isSearchActive && !isJamActive && !isSupportActive && !isLibraryActive && activeChannelVideo == null && activePlaylist == null && selectedMusicTab == YouTubeMusicTab.HOME
-                        }
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isSupportActive = false
-                        isLibraryActive = false
-                        if (wasAlreadyOnHome) {
-                            homeScrollToTopTrigger++
-                        }
-                        if (appMode == AppMode.YOUTUBE) {
-                            selectedYTTab = YouTubeTab.HOME
-                        } else {
-                            selectedMusicTab = YouTubeMusicTab.HOME
-                        }
-                    },
-                    onSearchClick = {
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isJamActive = false
-                        isSupportActive = false
-                        isLibraryActive = false
-                        isSearchActive = true
-                    },
-                    onJamClick = {
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isSupportActive = false
-                        isLibraryActive = false
-                        isJamActive = true
-                    },
-                    onLibraryClick = {
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isSupportActive = false
-                        isLibraryActive = true
-                    },
-                    onAccountClick = {
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isSupportActive = false
-                        isLibraryActive = false
-                        if (appMode == AppMode.YOUTUBE) {
-                            if (selectedYTTab == YouTubeTab.YOU) {
-                                showAccountSheet = true
-                            } else {
-                                selectedYTTab = YouTubeTab.YOU
-                            }
-                        } else {
-                            showAccountSheet = true
-                        }
-                    },
-                    onSupportClick = {
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isLibraryActive = false
-                        isSupportActive = true
-                    },
-                    onYTTabSelected = { tab ->
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isSupportActive = false
-                        isLibraryActive = false
-                        selectedYTTab = tab
-                    },
-                    onMusicTabSelected = { tab ->
-                        activeChannelVideo = null
-                        activePlaylist = null
-                        isSearchActive = false
-                        isJamActive = false
-                        isSupportActive = false
-                        if (tab == YouTubeMusicTab.LIBRARY) {
-                            isLibraryActive = true
-                        } else {
-                            isLibraryActive = false
-                        }
-                        selectedMusicTab = tab
-                    }
+                    onHomeClick = { navController.navigateHome() },
+                    onSearchClick = { navController.openSearch() },
+                    onJamClick = { navController.openJam() },
+                    onLibraryClick = { navController.openLibrary() },
+                    onAccountClick = { navController.onAccountTabOrSheetClicked(fromBottomNav = true) },
+                    onSupportClick = { navController.openSupport() },
+                    onYTTabSelected = { tab -> navController.selectYouTubeTab(tab) },
+                    onMusicTabSelected = { tab -> navController.selectMusicTab(tab) }
                 )
             }
         }
@@ -812,14 +664,14 @@ fun MainScreen() {
                             onPlayPauseToggle = { PlaybackController.togglePlayPause() },
                             onCollapse = { collapsePlayerWithAnimation() },
                             onSwitchToMusicMode = {
-                                appMode = AppMode.YOUTUBE_MUSIC
+                                navController.setAppMode(AppMode.YOUTUBE_MUSIC)
                             },
                             onVideoSelected = { newVideo ->
                                 val activeQueue = PlaybackController.playbackQueue.value.ifEmpty { listOf(video) }
                                 PlaybackController.playTrack(newVideo, activeQueue)
                             },
                             onChannelClick = { chVideo ->
-                                activeChannelVideo = chVideo
+                                navController.openChannel(chVideo)
                                 snapPlayerTo(false, 0f)
                             },
                             onNextTrack = { PlaybackController.nextTrack() },
@@ -850,17 +702,16 @@ fun MainScreen() {
                                 PlaybackController.toggleBackgroundPlay()
                             },
                             onSwitchToVideoMode = {
-                                appMode = AppMode.YOUTUBE
+                                navController.setAppMode(AppMode.YOUTUBE)
                             },
                             onSwipeDownDelta = onSwipeDownDelta,
                             onSwipeDownRelease = onSwipeDownRelease,
                             onChannelClick = { chVideo ->
-                                activeChannelVideo = chVideo
+                                navController.openChannel(chVideo)
                                 snapPlayerTo(false, 0f)
                             },
                             onAlbumClick = { albumPlaylist ->
-                                activePlaylist = albumPlaylist
-                                reopenPlayerOnAlbumBack = true
+                                navController.openPlaylist(albumPlaylist, reopenPlayerOnBack = true)
                                 snapPlayerTo(false, 0f)
                             },
                             modifier = Modifier.fillMaxSize()
@@ -905,29 +756,29 @@ fun MainScreen() {
         if (showAccountSheet) {
             AccountBottomSheet(
                 currentMode = appMode,
-                onDismiss = { showAccountSheet = false }
+                onDismiss = { navController.setAccountSheetVisible(false) }
             )
         }
 
         // Direct Google Sign-In Dialog
         if (showGoogleAuthDialog) {
             GoogleAuthDialog(
-                onDismiss = { showGoogleAuthDialog = false },
-                onLoginSuccess = { showGoogleAuthDialog = false }
+                onDismiss = { navController.setGoogleAuthDialogVisible(false) },
+                onLoginSuccess = { navController.setGoogleAuthDialogVisible(false) }
             )
         }
 
         // Settings Bottom Sheet (ByTune Suggestions, Streaming Quality, Volume Leveling, Playback)
         if (showSettingsSheet) {
             com.auralix.app.ui.components.PlayerSettingsBottomSheet(
-                onDismiss = { showSettingsSheet = false }
+                onDismiss = { navController.setSettingsSheetVisible(false) }
             )
         }
 
         // Audio Output / Cast Device Sheet triggered from MiniPlayer Cast Icon
         if (showCastSheet) {
             com.auralix.app.ui.components.CastDeviceBottomSheet(
-                onDismiss = { showCastSheet = false }
+                onDismiss = { navController.setCastSheetVisible(false) }
             )
         }
     }
