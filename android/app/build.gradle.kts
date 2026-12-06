@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.videoguard.app"
+    namespace = "com.auralix.app"
     compileSdk = 35
 
     val vCode = (project.findProperty("versionCode") as? String)?.toIntOrNull()
@@ -15,7 +15,7 @@ android {
         ?: "1.0.${vCode}"
 
     defaultConfig {
-        applicationId = "com.videoguard.app"
+        applicationId = "com.auralix.app"
         minSdk = 26
         targetSdk = 35
         versionCode = vCode

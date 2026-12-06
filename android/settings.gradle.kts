@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VideoGuard"
+rootProject.name = "AURALIX"
 include(":app")

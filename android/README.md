@@ -1,4 +1,4 @@
-# VideoGuard
+# AURALIX
 
 <div align="center">
 
@@ -17,7 +17,7 @@
 
 ## 📖 Overview
 
-**VideoGuard** brings the complete YouTube video catalog and YouTube Music together in a single native Android app. Built entirely with **Jetpack Compose** and **Material 3**, VideoGuard lets you switch between watching full-fidelity videos and streaming music without interrupting playback, all while keeping audio playing in the background with the screen turned off.
+**AURALIX** brings the complete YouTube video catalog and YouTube Music together in a single native Android app. Built entirely with **Jetpack Compose** and **Material 3**, AURALIX lets you switch between watching full-fidelity videos and streaming music without interrupting playback, all while keeping audio playing in the background with the screen turned off.
 
 ---
 
@@ -90,8 +90,8 @@
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/Steushio/VideoGuard.git
-   cd VideoGuard
+   git clone https://github.com/Pawas44/AURALIX.git
+   cd AURALIX
    ```
 
 2. **Build Debug APK**:
@@ -122,10 +122,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## 📁 Project Structure
 
 ```
-VideoGuard/
+AURALIX/
 ├── app/
 │   ├── src/main/
-│   │   ├── java/com/videoguard/app/
+│   │   ├── java/com/auralix/app/
 │   │   │   ├── data/            # YouTube API sync, search engines & repositories
 │   │   │   ├── model/           # Data models (VideoItem, UserAccount, Playlist)
 │   │   │   ├── service/         # MediaPlaybackService & PlaybackController
@@ -146,4 +146,4 @@ VideoGuard/
 
 ## ⚖️ Disclaimer
 
-VideoGuard is an open-source project developed for educational and personal use. All video content, trademarks, and logos belong to their respective owners.
+AURALIX is an open-source project developed for educational and personal use. All video content, trademarks, and logos belong to their respective owners.

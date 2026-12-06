@@ -14,7 +14,7 @@ AURALIX/
 ├── android/                    # Android Native App (Kotlin + Jetpack Compose)
 │   ├── app/
 │   │   ├── auralix.keystore    # Release/Debug signing keystore
-│   │   └── src/main/java/com/videoguard/app/
+│   │   └── src/main/java/com/auralix/app/
 │   │       ├── audio/          # EqualizerEngine (10-band EQ, Bass Boost, Virtualizer, Reverb)
 │   │       ├── cast/           # Google Cast integration
 │   │       ├── data/           # Repositories, InnerTube sync, Search, Lyrics, Backup & Jam

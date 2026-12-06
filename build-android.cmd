@@ -1,9 +1,9 @@
 @echo off
 setlocal enabledelayedexpansion
-title Building VideoGuard Android APK...
+title Building AURALIX Android APK...
 
 echo ===================================================
-echo       VideoGuard - Android APK Build Script
+echo       AURALIX - Android APK Build Script
 echo ===================================================
 echo.
 
@@ -46,12 +46,12 @@ if %ERRORLEVEL% EQU 0 (
     echo  [SUCCESS] APK build ho gaya hai!
     echo ===================================================
     if exist "%ROOT_DIR%android\app\build\outputs\apk\debug\app-debug.apk" (
-        copy /y "%ROOT_DIR%android\app\build\outputs\apk\debug\app-debug.apk" "%ROOT_DIR%VideoGuard-debug.apk" >nul
+        copy /y "%ROOT_DIR%android\app\build\outputs\apk\debug\app-debug.apk" "%ROOT_DIR%AURALIX-debug.apk" >nul
         echo [*] Latest APK copied to:
-        echo     %ROOT_DIR%VideoGuard-debug.apk
+        echo     %ROOT_DIR%AURALIX-debug.apk
         echo.
         echo Opening file in File Explorer...
-        explorer.exe /select,"%ROOT_DIR%VideoGuard-debug.apk"
+        explorer.exe /select,"%ROOT_DIR%AURALIX-debug.apk"
     )
 ) else (
     echo.
