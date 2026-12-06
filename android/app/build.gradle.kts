@@ -13,6 +13,9 @@ android {
         ?: 101
     val vName = (project.findProperty("versionName") as? String)
         ?: "1.0.${vCode}"
+    val playCloudProjectNumber = (project.findProperty("playCloudProjectNumber") as? String)?.toLongOrNull()
+        ?: System.getenv("PLAY_CLOUD_PROJECT_NUMBER")?.toLongOrNull()
+        ?: 0L
 
     defaultConfig {
         applicationId = "com.auralix.app"
@@ -22,6 +25,7 @@ android {
         versionName = vName
         buildConfigField("String", "APP_VERSION_NAME", "\"$vName\"")
         buildConfigField("int", "APP_VERSION_CODE", "$vCode")
+        buildConfigField("long", "PLAY_CLOUD_PROJECT_NUMBER", "${playCloudProjectNumber}L")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -41,7 +45,8 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -79,6 +84,7 @@ dependencies {
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.mediarouter)
     implementation(libs.play.services.cast.framework)
+    implementation(libs.play.integrity)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     testImplementation(libs.junit)

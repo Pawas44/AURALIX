@@ -105,12 +105,29 @@ class MainActivity : AppCompatActivity() {
         setContent {
             AuralixTheme {
                 val isLoggedIn by com.auralix.app.data.AuthManager.isLoggedIn.collectAsState()
+                val mandatoryUpdate by com.auralix.app.data.AuthManager.mandatoryUpdate.collectAsState()
+                val securityViolation by com.auralix.app.data.AuthManager.securityViolation.collectAsState()
                 val isSessionValid = com.auralix.app.data.AuthManager.verifySessionToken(this@MainActivity)
-                if (isLoggedIn && isSessionValid) {
-                    MainScreen()
-                    com.auralix.app.ui.components.AppUpdateDialog()
-                } else {
-                    com.auralix.app.ui.screens.LoginScreen()
+                when {
+                    securityViolation != null -> {
+                        com.auralix.app.ui.components.SecurityViolationScreen(
+                            message = securityViolation ?: "Security verification failed.",
+                            onRetry = { com.auralix.app.data.AuthManager.init(this@MainActivity) }
+                        )
+                    }
+                    mandatoryUpdate != null -> {
+                        com.auralix.app.ui.components.MandatoryUpdateScreen(
+                            updateState = mandatoryUpdate!!,
+                            onRetry = { com.auralix.app.data.AuthManager.init(this@MainActivity) }
+                        )
+                    }
+                    isLoggedIn && isSessionValid -> {
+                        MainScreen()
+                        com.auralix.app.ui.components.AppUpdateDialog()
+                    }
+                    else -> {
+                        com.auralix.app.ui.screens.LoginScreen()
+                    }
                 }
             }
         }
@@ -119,6 +136,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         checkClipboardForSharedPlaylist()
+        com.auralix.app.data.AuthManager.refreshAndValidateSession(this)
         if (com.auralix.app.data.AuthManager.verifySessionToken(this)) {
             if (com.auralix.app.data.YouTubeSyncEngine.hasAuthCookies()) {
                 CoroutineScope(Dispatchers.IO).launch {

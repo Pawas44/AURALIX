@@ -1,0 +1,59 @@
+package com.auralix.app.data
+
+import com.auralix.app.data.artwork.ArtworkUrlHelper
+import com.auralix.app.data.matching.SongMatchingRepository
+import com.auralix.app.domain.matching.ImportTrackMeta
+import com.auralix.app.domain.repository.SongMatcherRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Phase3FeatureLayerTest {
+
+    @Test
+    fun songMatchingRepository_implementsDomainContractAndBuildsStructuredQueries() {
+        val repo: SongMatcherRepository = SongMatchingRepository
+        assertSame(SongMatchingRepository, com.auralix.app.data.SongMatchingRepository)
+
+        val queries = (repo as SongMatchingRepository).buildSearchQueries(
+            ImportTrackMeta(
+                spotifyId = "sp123",
+                title = "Kesariya (From \"Brahmastra\")",
+                artist = "Pritam, Arijit Singh",
+                album = "Brahmastra",
+                durationSeconds = 268
+            )
+        )
+        assertTrue(queries.isNotEmpty())
+        assertEquals("Kesariya Pritam, Arijit Singh", queries.first())
+        assertTrue(queries.contains("Kesariya Pritam Official Audio"))
+        assertTrue(queries.contains("Kesariya Brahmastra Pritam"))
+    }
+
+    @Test
+    fun artworkUrlHelper_upgradesSpotifyItunesAndGgphResolutions() {
+        assertEquals(
+            "https://i.scdn.co/image/ab67616d0000b273abcdef",
+            ArtworkUrlHelper.getHighResArtworkUrl("https://i.scdn.co/image/ab67616d00001e02abcdef")
+        )
+        assertEquals(
+            "https://is1-ssl.mzstatic.com/image/thumb/Music/800x800bb.jpg",
+            ArtworkUrlHelper.getHighResArtworkUrl("https://is1-ssl.mzstatic.com/image/thumb/Music/100x100bb.jpg")
+        )
+        assertEquals(
+            "https://lh3.googleusercontent.com/xyz=w800-h800-l90-rj",
+            ArtworkUrlHelper.getHighResArtworkUrl("https://lh3.googleusercontent.com/xyz=w120-h120-l90-rj?sqp=123")
+        )
+    }
+
+    @Test
+    fun compatibilityFacades_resolveMovedFeatureObjectsIdentically() {
+        assertSame(com.auralix.app.data.artwork.ArtworkUrlHelper, com.auralix.app.data.ArtworkUrlHelper)
+        assertSame(com.auralix.app.data.auth.SecurityEngine, com.auralix.app.data.SecurityEngine)
+        assertSame(com.auralix.app.data.lyrics.TransliterationEngine, com.auralix.app.data.TransliterationEngine)
+        assertSame(com.auralix.app.data.settings.AppSettingsRepository, com.auralix.app.data.AppSettingsRepository)
+        assertSame(com.auralix.app.data.share.PlaylistShareEngine, com.auralix.app.data.PlaylistShareEngine)
+        assertSame(com.auralix.app.data.youtube.YouTubeSyncEngine, com.auralix.app.data.YouTubeSyncEngine)
+    }
+}

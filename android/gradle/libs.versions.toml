@@ -15,8 +15,10 @@ documentfile = "1.0.1"
 castFramework = "21.5.0"
 mediarouter = "1.7.0"
 appcompat = "1.7.0"
+playIntegrity = "1.4.0"
 
 [libraries]
+play-integrity = { group = "com.google.android.play", name = "integrity", version.ref = "playIntegrity" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", version.ref = "mediarouter" }
 play-services-cast-framework = { group = "com.google.android.gms", name = "play-services-cast-framework", version.ref = "castFramework" }

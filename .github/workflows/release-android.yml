@@ -59,10 +59,10 @@ jobs:
           echo "version_name=$VER_NAME" >> "$GITHUB_OUTPUT"
           echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
 
-      - name: Run Unit Tests & Build Release-Versioned APK
+      - name: Run Unit Tests & Build R8-Hardened Release APK
         run: |
           cd android
-          ./gradlew testDebugUnitTest assembleDebug \
+          ./gradlew testDebugUnitTest assembleRelease \
             -PversionCode=${{ steps.version.outputs.version_code }} \
             -PversionName=${{ steps.version.outputs.version_name }} \
             --stacktrace
@@ -72,7 +72,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ steps.version.outputs.tag }}"
-          APK_FILE=$(find android/app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          APK_FILE=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
           cp "$APK_FILE" AURALIX.apk
           ls -lh AURALIX.apk
 
