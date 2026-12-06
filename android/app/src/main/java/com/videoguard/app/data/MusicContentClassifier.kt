@@ -1,15 +1,16 @@
 package com.videoguard.app.data
 
+import com.videoguard.app.model.UserPlaylist
 import com.videoguard.app.model.VideoItem
 import java.util.Locale
 
 /**
  * Dedicated multi-signal classifier and filter layer that strictly separates
- * YouTube Music / music-video items from general YouTube content (gaming,
- * coding tutorials, tech reviews, podcasts, vlogs, etc.).
+ * YouTube Music / music-video items and music playlists from general YouTube
+ * content (lectures, coding tutorials, gaming, courses, exams, podcasts, vlogs).
  *
- * Items that cannot be confidently identified as music are excluded from
- * Music Mode recommendation pools, taste tracking, and personalized seeds.
+ * Items and playlists that cannot be confidently identified as music are excluded
+ * from Music Mode feeds, Library playlists, taste tracking, and recommendation pools.
  */
 object MusicContentClassifier {
 
@@ -28,9 +29,13 @@ object MusicContentClassifier {
         // Gaming & esports
         Regex("""(?i)\b(valorant|minecraft|fortnite|csgo|cs2|pubg|bgmi|free\s*fire|gta\s*v?|elden\s*ring|overwatch|apex\s*legends|roblox|cod\s+warzone|call\s+of\s+duty|league\s+of\s+legends|dota\s*2|fifa|fc\s*2[456])\b"""),
         Regex("""(?i)\b(gameplay|walkthrough|playthrough|let'?s\s+play|speedrun|twitch\s+vod|stream\s+highlights?|clutch|montage|ranked\s+match|boss\s+fight|patch\s+notes|esports)\b"""),
+        // Academic lectures, exams, CS & college courses
+        Regex("""(?i)\b(lec(?:ture)?[\s\-:#]*\d+|lect[\s\-:#]*\d+|class\s+[a-e]\b|ipsec|subnetting|osi\s+model|tcp\s*/\s*ip|ipv[46]|bgp|ospf|vlan|gate\s+smashers|computer\s+networks?|computer\s+organization|coa\b|dbms|operating\s+systems?|compiler\s+design|data\s+structures?|algorithms?|discrete\s+math|digital\s+logic)\b"""),
+        Regex("""(?i)\b(bca|mca|b\.?\s*tech|jee|neet|upsc|gate\s+exam|entrance\s+exam|admissions?|syllabus|complete\s+course|full\s+playlist|one\s+shot|revision\s+series|previous\s+year|chapter\s*\d+|unit\s*[-:]?\s*\d+)\b"""),
         // Coding, programming & tech
-        Regex("""(?i)\b(coding|programming|tutorial|crash\s+course|full\s+course|for\s+beginners|learn\s+(?:python|java|kotlin|swift|javascript|typescript|c\+\+|rust|go|react|flutter|sql)|leetcode|system\s+design|devlog|code\s+with\s+me)\b"""),
-        Regex("""(?i)\b(swiftui|jetpack\s+compose|android\s+studio|vscode|docker|kubernetes|linux|git\s+tutorial|api\s+tutorial|how\s+to\s+(?:build|make|create|install|fix|setup|code))\b"""),
+        Regex("""(?i)(c\+\+|c#|imgui|dear\s+imgui)"""),
+        Regex("""(?i)\b(coding|programming|tutorial|tutorials|crash\s+course|full\s+course|for\s+beginners|learn\s+(?:python|java|kotlin|swift|javascript|typescript|rust|go|react|flutter|sql)|leetcode|system\s+design|devlog|code\s+with\s+me|web\s+development|sigma\s+web|dsa\b|source\s+code)\b"""),
+        Regex("""(?i)\b(swiftui|jetpack\s+compose|android\s+studio|vscode|docker|kubernetes|linux|git\s+tutorial|api\s+tutorial|how\s+to\s+(?:build|make|create|install|fix|setup|code|add|save))\b"""),
         Regex("""(?i)\b(unboxing|tech\s+review|benchmark|teardown|comparison|buying\s+guide|setup\s+tour|pc\s+build|macbook|iphone\s+\d+|rtx\s+\d+|snapdragon)\b"""),
         // Podcasts, vlogs, talk, commentary, news & comedy
         Regex("""(?i)\b(podcast|full\s+episode|episode\s*#?\d+|ep\.?\s*\d+|daily\s+vlog|travel\s+vlog|q&a|ask\s+me\s+anything|interview\s+with|reaction\s+to|reacting\s+to|commentary|explained|documentary|breaking\s+news|stand[\s-]?up|prank|challenge)\b""")
@@ -39,7 +44,10 @@ object MusicContentClassifier {
     private val NON_MUSIC_CHANNEL_HINTS = listOf(
         "gaming", "games", "esports", "tech", "reviews", "coding", "code",
         "programming", "developer", "academy", "tutorials", "vlog", "vlogs",
-        "podcast", "clips", "news", "comedy", "reaction", "reacts"
+        "podcast", "clips", "news", "comedy", "reaction", "reacts",
+        "gate smashers", "neso", "jenny", "apna college", "codewithharry",
+        "striver", "love babbar", "physics wallah", "unacademy", "khan academy",
+        "freecodecamp", "education", "classes", "coaching", "institute", "skyed"
     )
 
     private val MUSIC_PROVENANCE_DESC_HINTS = listOf(
@@ -52,15 +60,23 @@ object MusicContentClassifier {
     )
 
     private val GENERIC_ALBUM_LABELS = setOf(
-        "", "single", "youtube single", "youtube", "youtube music"
+        "", "single", "youtube single", "youtube", "youtube music", "unknown"
     )
 
     private val GENERIC_CHANNEL_NAMES = setOf(
         "", "youtube", "youtube creator", "youtube music", "various artists"
     )
 
+    private val MUSIC_PLAYLIST_TITLE_HINTS = listOf(
+        "music", "song", "songs", "hits", "mixtape", "album", "lofi", "lo-fi",
+        "phonk", "hip hop", "hip-hop", "rap", "pop", "rock", "indie", "r&b",
+        "bollywood", "punjabi", "desi", "chill", "vibes", "workout", "party",
+        "fav", "favourite", "favorite", "soundtrack", "ost", "bangers", "tracks",
+        "tune", "beats", "acoustic", "classical", "edm", "jazz", "ghazal", "sufi"
+    )
+
     /**
-     * Quick check for explicit non-music titles (used for cache cleanup & exclusion).
+     * Quick check for explicit non-music titles / course / lecture / coding strings.
      */
     fun isExplicitNonMusicTitle(title: String): Boolean {
         val clean = title.trim()
@@ -118,10 +134,11 @@ object MusicContentClassifier {
             return false
         }
 
-        // 2. Explicit non-music title / channel / duration exclusion (unless authoritative audio provenance overrides)
-        val hasNonMusicTitle = isExplicitNonMusicTitle(title)
-        if (hasNonMusicTitle && !hasAtvType && !hasTopicChannel && !hasIsrc && !hasProvenanceDesc) {
-            return false
+        // 2. Explicit non-music title or channel exclusion (unless authoritative audio provenance overrides)
+        val channelLower = channel.lowercase(Locale.ROOT)
+        if (!hasAtvType && !hasTopicChannel && !hasIsrc && !hasProvenanceDesc) {
+            if (isExplicitNonMusicTitle(title)) return false
+            if (NON_MUSIC_CHANNEL_HINTS.any { channelLower.contains(it) }) return false
         }
 
         val durSec = parseDurationSeconds(item.duration)
@@ -130,50 +147,48 @@ object MusicContentClassifier {
             !title.contains("mix", ignoreCase = true) &&
             !title.contains("mashup", ignoreCase = true)
         ) {
-            // Videos > 25 minutes without official audio/jukebox provenance are almost always podcasts, streams, or tutorials
             return false
         }
         if (durSec in 1..25 && !strongOfficialProvenance) {
-            // Very short clips / Shorts < 25s
             return false
         }
 
-        // 3. Multi-signal confidence scoring
+        // 3. Multi-signal confidence scoring (generic "Music" category + isMusicTrack alone < 40)
         var score = 0
 
         if (hasAtvType) score += 65
         if (hasOmvType) score += 50
-        if (mvType == "MUSIC_VIDEO_TYPE_UGC") score += 20
+        if (mvType == "MUSIC_VIDEO_TYPE_UGC") score += 15
 
         if (hasTopicChannel) score += 60
         if (hasOfficialLabel) score += 50
         if (hasIsrc) score += 50
         if (hasProvenanceDesc) score += 45
-        if (hasStructuredAlbum) score += 30
+        if (hasStructuredAlbum) score += 35
         if (item.featuredArtists.isNotBlank()) score += 20
-        if (item.spotifyTrackId.isNotBlank()) score += 40
+        if (item.spotifyTrackId.isNotBlank()) score += 45
 
         if (item.views.equals("Song", ignoreCase = true) || item.views.equals("Video", ignoreCase = true)) {
-            score += 35
+            score += 30
         }
 
         if (category.lowercase(Locale.ROOT) in MUSIC_CATEGORIES) {
-            score += 35
+            score += 20
         }
 
         val expectedArtist = artist.ifBlank { channel }
         if (channel.contains("vevo", ignoreCase = true)) {
-            score += 40
+            score += 45
         } else if (!expectedArtist.isBlank() &&
             channel.lowercase(Locale.ROOT) !in GENERIC_CHANNEL_NAMES &&
-            !artist.equals(channel, ignoreCase = true) && // distinct structured artist vs raw channel copy
+            !artist.equals(channel, ignoreCase = true) &&
             MusicSourceClassifier.isArtistOfficialChannel(channel, expectedArtist)
         ) {
             score += 25
         }
 
         if (item.isMusicTrack && !category.equals("YouTube", ignoreCase = true)) {
-            score += 25
+            score += 15
         }
 
         // Moderate music framing cues (Official Music Video / Official Audio / Lyric Video)
@@ -185,19 +200,11 @@ object MusicContentClassifier {
         } else if (Regex("""^[^-–—]{2,40}\s[-–—]\s[^-–—]{2,}""").containsMatchIn(title) &&
             (item.isMusicTrack || durSec in 60..600)
         ) {
-            // Standard "Artist - Song Title" formatting within song duration range
-            score += 15
+            score += 20
         }
 
-        // Penalize channels strongly associated with non-music creator uploads
-        val channelLower = channel.lowercase(Locale.ROOT)
-        if (!strongOfficialProvenance && NON_MUSIC_CHANNEL_HINTS.any { channelLower.contains(it) }) {
-            score -= 35
-        }
-
-        // Penalize clickbait / non-music phrasing even if disguised
-        if (Regex("""(?i)\b(review|vlog|gameplay|tutorial|unboxing|podcast|episode)\b""").containsMatchIn("$title $desc")) {
-            score -= 40
+        if (Regex("""(?i)\b(review|vlog|gameplay|tutorial|unboxing|podcast|episode|lecture|course)\b""").containsMatchIn("$title $desc")) {
+            score -= 50
         }
 
         return score >= 40
@@ -209,5 +216,58 @@ object MusicContentClassifier {
     fun filterMusicOnly(items: List<VideoItem>): List<VideoItem> {
         if (items.isEmpty()) return emptyList()
         return items.filter { isMusicContent(it) }
+    }
+
+    /**
+     * Determines whether a playlist belongs in Music Mode Library & recommendations
+     * (excluding Watch Later, coding/lecture/exam YouTube playlists, etc.).
+     */
+    fun isMusicPlaylist(playlist: UserPlaylist): Boolean {
+        val id = playlist.id.lowercase(Locale.ROOT)
+        val title = playlist.title.trim()
+
+        if (id == "watch_later" || id == "downloads" || id == "liked_videos") return false
+        if (title.equals("Watch later", ignoreCase = true) ||
+            title.equals("Downloads", ignoreCase = true) ||
+            title.equals("Liked Videos", ignoreCase = true) ||
+            title.equals("Liked Songs", ignoreCase = true)
+        ) return false
+
+        if (isExplicitNonMusicTitle(title)) return false
+
+        // In-app user-created, Favorites, Spotify, and explicitly YT-Music-synced playlists always belong in Music Mode
+        if (id.startsWith("playlist_") ||
+            id.startsWith("spotify_") ||
+            id == "favorites" ||
+            playlist.iconType == "spotify" ||
+            playlist.iconType == "music_playlist"
+        ) {
+            if (playlist.videos.isNotEmpty() && id == "favorites") {
+                return filterMusicOnly(playlist.videos).isNotEmpty()
+            }
+            return true
+        }
+
+        // General YouTube-synced playlist: inspect its tracks if loaded; require clear music majority
+        if (playlist.videos.isNotEmpty()) {
+            val musicCount = filterMusicOnly(playlist.videos).size
+            return musicCount > 0 && musicCount * 2 >= playlist.videos.size
+        }
+
+        // Before items finish syncing, only show YT playlists whose title clearly indicates music
+        val lowerTitle = title.lowercase(Locale.ROOT)
+        return MUSIC_PLAYLIST_TITLE_HINTS.any { lowerTitle.contains(it) }
+    }
+
+    /**
+     * Produces a Music-only copy of the user's Liked playlist for Music Mode.
+     */
+    fun toMusicLikedPlaylist(likedPlaylist: UserPlaylist): UserPlaylist {
+        val musicTracks = filterMusicOnly(likedPlaylist.videos)
+        return likedPlaylist.copy(
+            title = "Liked Songs",
+            videos = musicTracks,
+            totalVideosCount = null
+        )
     }
 }

@@ -24,7 +24,12 @@ struct MusicLibraryView: View {
     @Environment(\.openURL) var openURL
 
     var likedPlaylist: UserPlaylist? {
-        userData.playlists.first(where: { $0.id == "liked_videos" })
+        guard let raw = userData.playlists.first(where: { $0.id == "liked_videos" }) else { return nil }
+        return MusicContentClassifier.shared.toMusicLikedPlaylist(raw)
+    }
+
+    var musicPlaylists: [UserPlaylist] {
+        userData.playlists.filter { MusicContentClassifier.shared.isMusicPlaylist($0) }
     }
 
     var body: some View {
@@ -355,7 +360,7 @@ struct MusicLibraryView: View {
                         }
                         .padding(.horizontal, 16)
 
-                        if userData.playlists.isEmpty {
+                        if musicPlaylists.isEmpty {
                             VStack(spacing: 12) {
                                 Image(systemName: "music.note.list")
                                     .font(.system(size: 40))
@@ -384,8 +389,14 @@ struct MusicLibraryView: View {
                             .padding(.vertical, 24)
                         } else {
                             LazyVStack(spacing: 10) {
-                                ForEach(userData.playlists) { playlist in
-                                    Button(action: { onPlaylistClick(playlist) }) {
+                                ForEach(musicPlaylists) { playlist in
+                                    Button(action: {
+                                        var filteredPl = playlist
+                                        if !playlist.id.hasPrefix("playlist_") && !playlist.id.hasPrefix("spotify_") && !playlist.videos.isEmpty {
+                                            filteredPl.videos = MusicContentClassifier.shared.filterMusicOnly(playlist.videos)
+                                        }
+                                        onPlaylistClick(filteredPl)
+                                    }) {
                                         HStack(spacing: 14) {
                                             if !playlist.thumbnailUrl.isEmpty {
                                                 AsyncImage(url: URL(string: playlist.thumbnailUrl)) { img in

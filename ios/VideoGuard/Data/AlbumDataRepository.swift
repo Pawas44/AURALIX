@@ -147,16 +147,17 @@ final class AlbumDataRepository {
     ]
 
     func getUserAlbums() -> [AlbumItem] {
-        var all: [VideoItem] = []
-        for pl in UserDataRepository.shared.playlists {
-            all.append(contentsOf: pl.videos)
+        var raw: [VideoItem] = []
+        for pl in UserDataRepository.shared.playlists where MusicContentClassifier.shared.isMusicPlaylist(pl) {
+            raw.append(contentsOf: pl.videos)
         }
-        all.append(contentsOf: UserDataRepository.shared.history)
+        raw.append(contentsOf: UserDataRepository.shared.history)
+        let all = MusicContentClassifier.shared.filterMusicOnly(raw)
 
         var groups: [String: [VideoItem]] = [:]
         for item in all {
             let alb = item.album.trimmingCharacters(in: .whitespacesAndNewlines)
-            if alb.isEmpty || alb.lowercased() == "single" || alb.lowercased() == "unknown" { continue }
+            if alb.isEmpty || alb.lowercased() == "single" || alb.lowercased() == "unknown" || alb.lowercased() == "youtube music" { continue }
             let key = "\(alb.lowercased()):::\(item.artist.lowercased())"
             groups[key, default: []].append(item)
         }

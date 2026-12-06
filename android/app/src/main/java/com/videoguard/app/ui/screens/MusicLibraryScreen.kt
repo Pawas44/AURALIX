@@ -130,7 +130,13 @@ fun MusicLibraryScreen(
     val haptics = LocalHapticFeedback.current
     val backupState by com.videoguard.app.data.GoogleDriveBackupEngine.backupState.collectAsState()
 
-    val likedPlaylist = playlists.find { it.id == "liked_videos" }
+    val rawLikedPlaylist = playlists.find { it.id == "liked_videos" }
+    val likedPlaylist = remember(rawLikedPlaylist) {
+        rawLikedPlaylist?.let { com.videoguard.app.data.MusicContentClassifier.toMusicLikedPlaylist(it) }
+    }
+    val musicOnlyPlaylists = remember(playlists) {
+        playlists.filter { com.videoguard.app.data.MusicContentClassifier.isMusicPlaylist(it) }
+    }
     val likedCount = likedPlaylist?.videoCount ?: 0
     val downloadDurationStr = remember(offlineTracks) {
         UserDataRepository.formatCombinedDuration(offlineTracks)
@@ -1247,7 +1253,7 @@ fun MusicLibraryScreen(
                     }
                 }
 
-                if (playlists.isEmpty()) {
+                if (musicOnlyPlaylists.isEmpty()) {
                     item {
                         Column(
                             modifier = Modifier
@@ -1289,19 +1295,18 @@ fun MusicLibraryScreen(
                 }
 
                 items(
-                    playlists.filter {
-                        it.id != "downloads" &&
-                        it.id != "liked_videos" &&
-                        !it.title.equals("Downloads", ignoreCase = true) &&
-                        !it.title.equals("Liked Videos", ignoreCase = true) &&
-                        !it.title.equals("Liked Songs", ignoreCase = true)
-                    },
+                    musicOnlyPlaylists,
                     key = { it.id }
                 ) { playlist ->
+                    val filteredPl = remember(playlist) {
+                        if (!playlist.id.startsWith("playlist_") && !playlist.id.startsWith("spotify_") && playlist.videos.isNotEmpty()) {
+                            playlist.copy(videos = com.videoguard.app.data.MusicContentClassifier.filterMusicOnly(playlist.videos))
+                        } else playlist
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onPlaylistClick(playlist) }
+                            .clickable { onPlaylistClick(filteredPl) }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

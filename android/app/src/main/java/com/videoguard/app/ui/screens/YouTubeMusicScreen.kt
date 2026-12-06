@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.material3.ExperimentalMaterial3Api::class
+)
 
 package com.videoguard.app.ui.screens
 
@@ -23,6 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,6 +104,7 @@ fun YouTubeMusicScreen(
     }
 
     val listState = rememberLazyListState()
+    val pullToRefreshState = rememberPullToRefreshState()
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) {
@@ -108,12 +115,42 @@ fun YouTubeMusicScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            coroutineScope.launch {
+                isRefreshing = true
+                try {
+                    if (currentAccount != null || YouTubeSyncEngine.hasAuthCookies()) {
+                        YouTubeSyncEngine.syncAllUserData()
+                    }
+                    YouTubeSyncEngine.fetchMusicHomeFeed(null)
+                    RecommendationEngine.refreshHomeFeed(null, forceRefresh = true)
+                } finally {
+                    isRefreshing = false
+                }
+            }
+        },
+        state = pullToRefreshState,
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Transparent)
+            .background(Color.Transparent),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullToRefreshState,
+                isRefreshing = isRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = Color(0xFF212121),
+                color = Color.White
+            )
+        }
     ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Transparent)
+        ) {
         // Section 0: SONG MIXES — Horizontally swipeable 4-song vertical mixes (YouTube Music carousel + peek)
         if (smartFeed.songMixShelves.isNotEmpty()) {
             item(key = "song_mixes_carousel") {
@@ -762,6 +799,7 @@ fun YouTubeMusicScreen(
         item {
             Spacer(modifier = Modifier.height(90.dp))
         }
+    }
     }
 
     // Modal Sheet 1: Track Options & Music Discovery Interactions

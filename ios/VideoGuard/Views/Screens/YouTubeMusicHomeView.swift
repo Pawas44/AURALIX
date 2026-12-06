@@ -8,6 +8,7 @@ struct YouTubeMusicHomeView: View {
     @ObservedObject var syncEngine = YouTubeSyncEngine.shared
     @ObservedObject var userData = UserDataRepository.shared
     @ObservedObject var recEngine = RecommendationEngine.shared
+    @ObservedObject var accountRepo = AccountRepository.shared
 
     @State private var isRefreshing = false
 
@@ -638,7 +639,10 @@ struct YouTubeMusicHomeView: View {
                 .padding(.top, 8)
             }
             .refreshable {
-                _ = await syncEngine.fetchMusicHomeFeed(mood: nil)
+                if accountRepo.isSignedIn || syncEngine.hasAuthCookies() {
+                    await syncEngine.syncAllUserData()
+                }
+                _ = await syncEngine.fetchMusicHomeFeed(mood: nil, forceRefresh: true)
                 _ = await recEngine.refreshHomeFeed(selectedMood: nil, forceRefresh: true)
             }
             .onChange(of: scrollToTopTrigger) { _ in
@@ -647,7 +651,7 @@ struct YouTubeMusicHomeView: View {
                 }
             }
         }
-        .task {
+        .task(id: "\(accountRepo.currentAccount?.id ?? "guest")_\(userData.playlists.count)_\(userData.history.count)") {
             isRefreshing = true
             _ = await syncEngine.fetchMusicHomeFeed(mood: nil)
             _ = await recEngine.refreshHomeFeed(selectedMood: nil)

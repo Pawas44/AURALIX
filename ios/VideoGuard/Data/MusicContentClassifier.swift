@@ -1,11 +1,8 @@
 import Foundation
 
 /// Dedicated multi-signal classifier and filter layer that strictly separates
-/// YouTube Music / official music-video items from general YouTube content
-/// (gaming, coding tutorials, tech reviews, podcasts, vlogs, etc.).
-///
-/// Items that cannot be confidently identified as music are excluded from
-/// Music Mode recommendation pools, taste tracking, and personalized seeds.
+/// YouTube Music / official music-video items and music playlists from general
+/// YouTube content (lectures, coding tutorials, gaming, courses, exams, podcasts, vlogs).
 final class MusicContentClassifier {
     static let shared = MusicContentClassifier()
 
@@ -31,16 +28,20 @@ final class MusicContentClassifier {
         "think music", "anand audio", "muzik247", "shemaroo", "venus", "pen music",
         "desi melodies", "desi music factory", "play dmf", "coke studio", "def jam",
         "columbia records", "rca records", "capitol records", "empire", "yg entertainment",
-        "hybe labels", "smtown", "jyp entertainment"
+        "hybe labels", "smtown", "jyp entertainment", "kaanphod", "kalamkaar"
     ]
 
     private let nonMusicTitlePatterns: [NSRegularExpression] = [
         // Gaming & esports
         try! NSRegularExpression(pattern: "\\b(valorant|minecraft|fortnite|csgo|cs2|pubg|bgmi|free\\s*fire|gta\\s*v?|elden\\s*ring|overwatch|apex\\s*legends|roblox|cod\\s+warzone|call\\s+of\\s+duty|league\\s+of\\s+legends|dota\\s*2|fifa|fc\\s*2[456])\\b", options: [.caseInsensitive]),
         try! NSRegularExpression(pattern: "\\b(gameplay|walkthrough|playthrough|let'?s\\s+play|speedrun|twitch\\s+vod|stream\\s+highlights?|clutch|montage|ranked\\s+match|boss\\s+fight|patch\\s+notes|esports)\\b", options: [.caseInsensitive]),
+        // Academic lectures, exams, CS & college courses
+        try! NSRegularExpression(pattern: "\\b(lec(?:ture)?[\\s\\-:#]*\\d+|lect[\\s\\-:#]*\\d+|class\\s+[a-e]\\b|ipsec|subnetting|osi\\s+model|tcp\\s*/\\s*ip|ipv[46]|bgp|ospf|vlan|gate\\s+smashers|computer\\s+networks?|computer\\s+organization|coa\\b|dbms|operating\\s+systems?|compiler\\s+design|data\\s+structures?|algorithms?|discrete\\s+math|digital\\s+logic)\\b", options: [.caseInsensitive]),
+        try! NSRegularExpression(pattern: "\\b(bca|mca|b\\.?\\s*tech|jee|neet|upsc|gate\\s+exam|entrance\\s+exam|admissions?|syllabus|complete\\s+course|full\\s+playlist|one\\s+shot|revision\\s+series|previous\\s+year|chapter\\s*\\d+|unit\\s*[-:]?\\s*\\d+)\\b", options: [.caseInsensitive]),
         // Coding, programming & tech
-        try! NSRegularExpression(pattern: "\\b(coding|programming|tutorial|crash\\s+course|full\\s+course|for\\s+beginners|learn\\s+(?:python|java|kotlin|swift|javascript|typescript|c\\+\\+|rust|go|react|flutter|sql)|leetcode|system\\s+design|devlog|code\\s+with\\s+me)\\b", options: [.caseInsensitive]),
-        try! NSRegularExpression(pattern: "\\b(swiftui|jetpack\\s+compose|android\\s+studio|vscode|docker|kubernetes|linux|git\\s+tutorial|api\\s+tutorial|how\\s+to\\s+(?:build|make|create|install|fix|setup|code))\\b", options: [.caseInsensitive]),
+        try! NSRegularExpression(pattern: "(c\\+\\+|c#|imgui|dear\\s+imgui)", options: [.caseInsensitive]),
+        try! NSRegularExpression(pattern: "\\b(coding|programming|tutorial|tutorials|crash\\s+course|full\\s+course|for\\s+beginners|learn\\s+(?:python|java|kotlin|swift|javascript|typescript|rust|go|react|flutter|sql)|leetcode|system\\s+design|devlog|code\\s+with\\s+me|web\\s+development|sigma\\s+web|dsa\\b|source\\s+code)\\b", options: [.caseInsensitive]),
+        try! NSRegularExpression(pattern: "\\b(swiftui|jetpack\\s+compose|android\\s+studio|vscode|docker|kubernetes|linux|git\\s+tutorial|api\\s+tutorial|how\\s+to\\s+(?:build|make|create|install|fix|setup|code|add|save))\\b", options: [.caseInsensitive]),
         try! NSRegularExpression(pattern: "\\b(unboxing|tech\\s+review|benchmark|teardown|comparison|buying\\s+guide|setup\\s+tour|pc\\s+build|macbook|iphone\\s+\\d+|rtx\\s+\\d+|snapdragon)\\b", options: [.caseInsensitive]),
         // Podcasts, vlogs, commentary & news
         try! NSRegularExpression(pattern: "\\b(podcast|full\\s+episode|episode\\s*#?\\d+|ep\\.?\\s*\\d+|daily\\s+vlog|travel\\s+vlog|q&a|ask\\s+me\\s+anything|interview\\s+with|reaction\\s+to|reacting\\s+to|commentary|explained|documentary|breaking\\s+news|stand[\\s-]?up|prank|challenge)\\b", options: [.caseInsensitive])
@@ -49,7 +50,10 @@ final class MusicContentClassifier {
     private let nonMusicChannelHints: [String] = [
         "gaming", "games", "esports", "tech", "reviews", "coding", "code",
         "programming", "developer", "academy", "tutorials", "vlog", "vlogs",
-        "podcast", "clips", "news", "comedy", "reaction", "reacts"
+        "podcast", "clips", "news", "comedy", "reaction", "reacts",
+        "gate smashers", "neso", "jenny", "apna college", "codewithharry",
+        "striver", "love babbar", "physics wallah", "unacademy", "khan academy",
+        "freecodecamp", "education", "classes", "coaching", "institute", "skyed"
     ]
 
     private let musicProvenanceDescHints: [String] = [
@@ -62,11 +66,19 @@ final class MusicContentClassifier {
     ]
 
     private let genericAlbumLabels: Set<String> = [
-        "", "single", "youtube single", "youtube", "youtube music"
+        "", "single", "youtube single", "youtube", "youtube music", "unknown"
     ]
 
     private let genericChannelNames: Set<String> = [
         "", "youtube", "youtube creator", "youtube music", "various artists"
+    ]
+
+    private let musicPlaylistTitleHints: [String] = [
+        "music", "song", "songs", "hits", "mixtape", "album", "lofi", "lo-fi",
+        "phonk", "hip hop", "hip-hop", "rap", "pop", "rock", "indie", "r&b",
+        "bollywood", "punjabi", "desi", "chill", "vibes", "workout", "party",
+        "fav", "favourite", "favorite", "soundtrack", "ost", "bangers", "tracks",
+        "tune", "beats", "acoustic", "classical", "edm", "jazz", "ghazal", "sufi"
     ]
 
     private let musicFramingRegex = try! NSRegularExpression(
@@ -80,7 +92,7 @@ final class MusicContentClassifier {
     )
 
     private let softExclusionRegex = try! NSRegularExpression(
-        pattern: "\\b(review|vlog|gameplay|tutorial|unboxing|podcast|episode)\\b",
+        pattern: "\\b(review|vlog|gameplay|tutorial|unboxing|podcast|episode|lecture|course)\\b",
         options: [.caseInsensitive]
     )
 
@@ -137,14 +149,14 @@ final class MusicContentClassifier {
         let hasProvenanceDesc = musicProvenanceDescHints.contains { desc.localizedCaseInsensitiveContains($0) }
         let strongOfficialProvenance = hasAtvType || hasTopic || hasLabel || hasIsrc || hasProvenanceDesc
 
-        // 1. Explicit non-music category check
         if nonMusicCategories.contains(category.lowercased()) && !strongOfficialProvenance {
             return false
         }
 
-        // 2. Explicit non-music title / duration guard
-        if isExplicitNonMusicTitle(title) && !hasAtvType && !hasTopic && !hasIsrc && !hasProvenanceDesc {
-            return false
+        let channelLower = channel.lowercased()
+        if !hasAtvType && !hasTopic && !hasIsrc && !hasProvenanceDesc {
+            if isExplicitNonMusicTitle(title) { return false }
+            if nonMusicChannelHints.contains(where: { channelLower.contains($0) }) { return false }
         }
 
         let durSec = parseDurationSeconds(item.duration)
@@ -158,31 +170,30 @@ final class MusicContentClassifier {
             return false
         }
 
-        // 3. Multi-signal confidence scoring
         var score = 0
         if hasAtvType { score += 65 }
         if hasOmvType { score += 50 }
-        if mvType == "MUSIC_VIDEO_TYPE_UGC" { score += 20 }
+        if mvType == "MUSIC_VIDEO_TYPE_UGC" { score += 15 }
 
         if hasTopic { score += 60 }
         if hasLabel { score += 50 }
         if hasIsrc { score += 50 }
         if hasProvenanceDesc { score += 45 }
-        if hasStructuredAlbum { score += 30 }
+        if hasStructuredAlbum { score += 35 }
         if !item.featuredArtists.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 20 }
-        if !item.spotifyTrackId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 40 }
+        if !item.spotifyTrackId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { score += 45 }
 
         if item.views.caseInsensitiveCompare("Song") == .orderedSame ||
            item.views.caseInsensitiveCompare("Video") == .orderedSame {
-            score += 35
+            score += 30
         }
 
         if musicCategories.contains(category.lowercased()) {
-            score += 35
+            score += 20
         }
 
         if channel.localizedCaseInsensitiveContains("vevo") {
-            score += 40
+            score += 45
         } else if !artist.isEmpty &&
                   !genericChannelNames.contains(channel.lowercased()) &&
                   artist.caseInsensitiveCompare(channel) != .orderedSame &&
@@ -191,22 +202,17 @@ final class MusicContentClassifier {
         }
 
         if item.isMusicTrack && category.caseInsensitiveCompare("YouTube") != .orderedSame {
-            score += 25
+            score += 15
         }
 
         if matches(musicFramingRegex, in: title) {
             score += 30
         } else if matches(dashTitleRegex, in: title) && (item.isMusicTrack || (durSec >= 60 && durSec <= 600)) {
-            score += 15
-        }
-
-        let channelLower = channel.lowercased()
-        if !strongOfficialProvenance && nonMusicChannelHints.contains(where: { channelLower.contains($0) }) {
-            score -= 35
+            score += 20
         }
 
         if matches(softExclusionRegex, in: "\(title) \(desc)") {
-            score -= 40
+            score -= 50
         }
 
         return score >= 40
@@ -215,5 +221,47 @@ final class MusicContentClassifier {
     func filterMusicOnly(_ items: [VideoItem]) -> [VideoItem] {
         guard !items.isEmpty else { return [] }
         return items.filter { isMusicContent($0) }
+    }
+
+    func isMusicPlaylist(_ playlist: UserPlaylist) -> Bool {
+        let id = playlist.id.lowercased()
+        let title = playlist.title.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if id == "watch_later" || id == "downloads" || id == "liked_videos" { return false }
+        if title.caseInsensitiveCompare("Watch later") == .orderedSame ||
+           title.caseInsensitiveCompare("Downloads") == .orderedSame ||
+           title.caseInsensitiveCompare("Liked Videos") == .orderedSame ||
+           title.caseInsensitiveCompare("Liked Songs") == .orderedSame {
+            return false
+        }
+
+        if isExplicitNonMusicTitle(title) { return false }
+
+        if id.hasPrefix("playlist_") ||
+           id.hasPrefix("spotify_") ||
+           id == "favorites" ||
+           playlist.iconType == "spotify" ||
+           playlist.iconType == "music_playlist" {
+            if !playlist.videos.isEmpty && id == "favorites" {
+                return !filterMusicOnly(playlist.videos).isEmpty
+            }
+            return true
+        }
+
+        if !playlist.videos.isEmpty {
+            let musicCount = filterMusicOnly(playlist.videos).count
+            return musicCount > 0 && (musicCount * 2) >= playlist.videos.count
+        }
+
+        let lowerTitle = title.lowercased()
+        return musicPlaylistTitleHints.contains { lowerTitle.contains($0) }
+    }
+
+    func toMusicLikedPlaylist(_ likedPlaylist: UserPlaylist) -> UserPlaylist {
+        var copy = likedPlaylist
+        copy.title = "Liked Songs"
+        copy.videos = filterMusicOnly(likedPlaylist.videos)
+        copy.totalVideosCount = nil
+        return copy
     }
 }

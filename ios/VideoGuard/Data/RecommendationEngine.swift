@@ -81,8 +81,11 @@ final class RecommendationEngine: ObservableObject {
         let isSpotifyConnected = SpotifyImportEngine.shared.isConnected || !spotifyPlaylists.isEmpty
         let spotifyPlaylistTracks = isSpotifyConnected ? MusicContentClassifier.shared.filterMusicOnly(spotifyPlaylists.flatMap { $0.videos }) : []
 
-        let ytPlaylists = userPlaylists.filter { !$0.id.hasPrefix("spotify_") && $0.iconType != "spotify" }
-        let likedPlaylist = MusicContentClassifier.shared.filterMusicOnly(ytPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? [])
+        let ytPlaylists = userPlaylists.filter {
+            !$0.id.hasPrefix("spotify_") && $0.iconType != "spotify" && MusicContentClassifier.shared.isMusicPlaylist($0)
+        }
+        let rawLikedPlaylist = userPlaylists.first(where: { $0.id == "liked_videos" })?.videos ?? []
+        let likedPlaylist = MusicContentClassifier.shared.filterMusicOnly(rawLikedPlaylist)
         let ytPlaylistTracks = MusicContentClassifier.shared.filterMusicOnly(ytPlaylists.flatMap { $0.videos })
         
         // 1. Dynamic taste discovery from YouTube Music

@@ -659,6 +659,19 @@ class YouTubeSyncEngine: ObservableObject {
         var playlists: [UserPlaylist] = []
 
         if !cookies.isEmpty {
+            // 0. Query YouTube Music playlists first (WEB_REMIX) so music-only playlists are explicitly tagged
+            if let musicPlResp = await callInnerTubeMusic(endpoint: "browse", payload: [
+                "context": buildMusicContext(),
+                "browseId": "FEmusic_liked_playlists"
+            ]) {
+                var ytMusicPls: [UserPlaylist] = []
+                Self.extractPlaylistsRecursively(musicPlResp, into: &ytMusicPls)
+                for var pl in ytMusicPls {
+                    pl.iconType = "music_playlist"
+                    playlists.append(pl)
+                }
+            }
+
             var resp = await callInnerTube(endpoint: "browse", payload: [
                 "context": buildContext(),
                 "browseId": "FEplaylist_aggregation"
@@ -1503,7 +1516,16 @@ class YouTubeSyncEngine: ObservableObject {
 
         var artist = "YouTube Music"
         var album = "Single"
-        var views = "Music Track"
+        var albumId = ""
+        var views = ""
+        let mvTypeOverlay = (((((((item["overlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any]
+        var musicVideoType = (mvTypeOverlay?["musicVideoType"] as? String) ?? ""
+        if musicVideoType.isEmpty,
+           let firstCol = flexCols.first,
+           let runs = ((firstCol["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] {
+            musicVideoType = ((((runs.first?["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any])?["musicVideoType"] as? String ?? ""
+        }
+
         if flexCols.count > 1,
            let runs = ((flexCols[1]["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"] as? [String: Any])?["runs"] as? [[String: Any]] {
             if let a = runs.first?["text"] as? String, !a.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1516,6 +1538,7 @@ class YouTubeSyncEngine: ObservableObject {
                 let pageType = ((be?["browseEndpointContextSupportedConfigs"] as? [String: Any])?["browseEndpointContextMusicConfig"] as? [String: Any])?["pageType"] as? String ?? ""
                 if bid.hasPrefix("MPREb_") || pageType == "MUSIC_PAGE_TYPE_ALBUM" {
                     if !t.isEmpty { album = t }
+                    if !bid.isEmpty { albumId = bid }
                 } else if t.localizedCaseInsensitiveContains("plays") || t.localizedCaseInsensitiveContains("views") {
                     views = t
                 }
@@ -1526,11 +1549,18 @@ class YouTubeSyncEngine: ObservableObject {
            let col2Text = runs.first?["text"] as? String, !col2Text.isEmpty {
             let trimmedCol2 = col2Text.trimmingCharacters(in: .whitespacesAndNewlines)
             let bid = ((runs.first?["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any])?["browseId"] as? String ?? ""
-            if bid.hasPrefix("MPREb_") || (!trimmedCol2.localizedCaseInsensitiveContains("plays") && !trimmedCol2.localizedCaseInsensitiveContains("views")) {
+            if bid.hasPrefix("MPREb_") {
+                album = trimmedCol2
+                albumId = bid
+            } else if !trimmedCol2.localizedCaseInsensitiveContains("plays") && !trimmedCol2.localizedCaseInsensitiveContains("views") {
                 album = trimmedCol2
             } else if trimmedCol2.localizedCaseInsensitiveContains("plays") || trimmedCol2.localizedCaseInsensitiveContains("views") {
                 views = trimmedCol2
             }
+        }
+        if views.isEmpty {
+            if musicVideoType == "MUSIC_VIDEO_TYPE_ATV" { views = "Song" }
+            else if musicVideoType == "MUSIC_VIDEO_TYPE_OMV" { views = "Video" }
         }
 
         var thumb = "https://img.youtube.com/vi/\(vid)/hqdefault.jpg"
@@ -1539,11 +1569,18 @@ class YouTubeSyncEngine: ObservableObject {
             thumb = u.hasPrefix("//") ? "https:\(u)" : u
         }
 
+        let isVerifiedMusic = musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+            musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+            !albumId.isEmpty ||
+            artist.lowercased().hasSuffix("- topic")
+
         return VideoItem(
             id: vid, title: title, channelName: artist, channelAvatarUrl: thumb,
-            subscriberCount: "Music Track", thumbnailUrl: thumb, views: views,
+            subscriberCount: "", thumbnailUrl: thumb, views: views,
             uploadTime: "YouTube Music", duration: "3:30", description: "\(title) - \(artist)",
-            likes: "100K", isMusicTrack: true, artist: artist, album: album, lyrics: "", category: "Music"
+            likes: "100K", isMusicTrack: isVerifiedMusic, artist: artist, album: album, lyrics: "",
+            category: isVerifiedMusic ? "Music" : "YouTube",
+            musicVideoType: musicVideoType, albumId: albumId
         )
     }
 
@@ -1565,17 +1602,29 @@ class YouTubeSyncEngine: ObservableObject {
             if !parts.isEmpty { artist = parts.joined(separator: ", ") }
         }
 
+        var mvType = ((((item["navigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any])?["musicVideoType"] as? String ?? ""
+        if mvType.isEmpty {
+            mvType = (((((((item["thumbnailOverlay"] as? [String: Any])?["musicItemThumbnailOverlayRenderer"] as? [String: Any])?["content"] as? [String: Any])?["musicPlayButtonRenderer"] as? [String: Any])?["playNavigationEndpoint"] as? [String: Any])?["watchEndpoint"] as? [String: Any])?["watchEndpointMusicSupportedConfigs"] as? [String: Any])?["watchEndpointMusicConfig"] as? [String: Any]?["musicVideoType"] as? String ?? ""
+        }
+
         var thumb = "https://img.youtube.com/vi/\(vid)/hqdefault.jpg"
         if let thumbs = (((item["thumbnailRenderer"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"] as? [String: Any])?["thumbnails"] as? [[String: Any]],
            let u = thumbs.last?["url"] as? String, !u.isEmpty {
             thumb = u.hasPrefix("//") ? "https:\(u)" : u
         }
 
+        let isVerifiedMusic = mvType == "MUSIC_VIDEO_TYPE_ATV" ||
+            mvType == "MUSIC_VIDEO_TYPE_OMV" ||
+            artist.lowercased().hasSuffix("- topic")
+
         return VideoItem(
             id: vid, title: title, channelName: artist, channelAvatarUrl: thumb,
-            subscriberCount: "Music Track", thumbnailUrl: thumb, views: "Popular",
+            subscriberCount: "", thumbnailUrl: thumb,
+            views: mvType == "MUSIC_VIDEO_TYPE_ATV" ? "Song" : (mvType == "MUSIC_VIDEO_TYPE_OMV" ? "Video" : ""),
             uploadTime: "YouTube Music", duration: "3:45", description: "\(title) - \(artist)",
-            likes: "50K", isMusicTrack: true, artist: artist, album: "YouTube Music", lyrics: "", category: "Music"
+            likes: "50K", isMusicTrack: isVerifiedMusic, artist: artist, album: "Single", lyrics: "",
+            category: isVerifiedMusic ? "Music" : "YouTube",
+            musicVideoType: mvType
         )
     }
 

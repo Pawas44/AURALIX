@@ -103,10 +103,11 @@ object RecommendationEngine {
             } else {
                 emptyList()
             }
-            val ytOnlyPlaylists = userPlaylists.filter { !it.id.startsWith("spotify_") && it.iconType != "spotify" }
-            val likedPlaylist = MusicContentClassifier.filterMusicOnly(
-                ytOnlyPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
-            )
+            val ytOnlyPlaylists = userPlaylists.filter {
+                !it.id.startsWith("spotify_") && it.iconType != "spotify" && MusicContentClassifier.isMusicPlaylist(it)
+            }
+            val rawLikedPlaylist = userPlaylists.find { it.id == "liked_videos" }?.videos ?: emptyList()
+            val likedPlaylist = MusicContentClassifier.filterMusicOnly(rawLikedPlaylist)
             val ytPlaylistTracks = MusicContentClassifier.filterMusicOnly(ytOnlyPlaylists.flatMap { it.videos })
 
             val filterRecentHistory = com.videoguard.app.data.AppSettingsRepository.dontRepeatSuggestions.value

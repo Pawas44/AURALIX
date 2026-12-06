@@ -167,12 +167,20 @@ object AlbumDataRepository {
     )
 
     fun getUserAlbums(): List<AlbumItem> {
-        val all = mutableListOf<VideoItem>()
-        UserDataRepository.playlists.value.forEach { all.addAll(it.videos) }
-        UserDataRepository.history.value.forEach { all.add(it) }
+        val raw = mutableListOf<VideoItem>()
+        UserDataRepository.playlists.value
+            .filter { MusicContentClassifier.isMusicPlaylist(it) }
+            .forEach { raw.addAll(it.videos) }
+        raw.addAll(UserDataRepository.history.value)
+        val all = MusicContentClassifier.filterMusicOnly(raw)
 
         val grouped = all
-            .filter { it.album.isNotBlank() && !it.album.equals("Single", ignoreCase = true) && !it.album.equals("Unknown", ignoreCase = true) }
+            .filter {
+                it.album.isNotBlank() &&
+                !it.album.equals("Single", ignoreCase = true) &&
+                !it.album.equals("Unknown", ignoreCase = true) &&
+                !it.album.equals("YouTube Music", ignoreCase = true)
+            }
             .groupBy { "${it.album.trim().lowercase()}:::${it.artist.trim().lowercase()}" }
 
         return grouped.map { (_, group) ->

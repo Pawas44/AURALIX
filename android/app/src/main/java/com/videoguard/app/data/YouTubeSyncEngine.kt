@@ -866,8 +866,27 @@ object YouTubeSyncEngine {
         val cookies = getAuthCookies()
         val playlists = mutableListOf<UserPlaylist>()
 
-        // 1. Try InnerTube browse FEplaylist_aggregation (with deep pagination up to 25 pages)
+        // 0. Query YouTube Music playlists first (WEB_REMIX) so music-only playlists are explicitly tagged
         if (cookies.isNotBlank()) {
+            try {
+                val musicPayload = JSONObject().apply {
+                    put("context", buildMusicContext())
+                    put("browseId", "FEmusic_liked_playlists")
+                }
+                val musicResp = callInnerTubeMusic("browse", musicPayload)
+                if (musicResp != null) {
+                    val ytMusicPlaylists = mutableListOf<UserPlaylist>()
+                    extractPlaylistsRecursively(musicResp, ytMusicPlaylists)
+                    ytMusicPlaylists.forEach { pl ->
+                        playlists.add(pl.copy(iconType = "music_playlist"))
+                    }
+                    android.util.Log.d("YouTubeSyncEngine", "FEmusic_liked_playlists tagged ${ytMusicPlaylists.size} music playlists")
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+
+            // 1. Try InnerTube browse FEplaylist_aggregation (with deep pagination up to 25 pages)
             try {
                 val payload = JSONObject().apply {
                     put("context", buildContext())
@@ -1915,7 +1934,29 @@ object YouTubeSyncEngine {
 
         var artist = "YouTube Music"
         var album = "Single"
-        var views = "Music Track"
+        var albumId = ""
+        var views = ""
+        val musicVideoType = item.optJSONObject("overlay")
+            ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("musicPlayButtonRenderer")
+            ?.optJSONObject("playNavigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+            ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType", "").orEmpty()
+            .ifBlank {
+                flexCols?.optJSONObject(0)
+                    ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                    ?.optJSONObject("text")
+                    ?.optJSONArray("runs")?.optJSONObject(0)
+                    ?.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("watchEndpoint")
+                    ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                    ?.optJSONObject("watchEndpointMusicConfig")
+                    ?.optString("musicVideoType", "").orEmpty()
+            }
+
         if (flexCols != null && flexCols.length() > 1) {
             val runs = flexCols.optJSONObject(1)
                 ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
@@ -1936,6 +1977,7 @@ object YouTubeSyncEngine {
                         ?.optString("pageType", "").orEmpty()
                     if (browseId.startsWith("MPREb_") || pageType == "MUSIC_PAGE_TYPE_ALBUM") {
                         if (t.isNotBlank()) album = t
+                        if (browseId.isNotBlank()) albumId = browseId
                     } else if (t.contains("plays", ignoreCase = true) || t.contains("views", ignoreCase = true)) {
                         views = t
                     }
@@ -1951,11 +1993,21 @@ object YouTubeSyncEngine {
                 val col2Text = runs.optJSONObject(0)?.optString("text")?.trim() ?: ""
                 val col2Bid = runs.optJSONObject(0)?.optJSONObject("navigationEndpoint")
                     ?.optJSONObject("browseEndpoint")?.optString("browseId", "").orEmpty()
-                if (col2Bid.startsWith("MPREb_") || (col2Text.isNotBlank() && !col2Text.contains("plays", ignoreCase = true) && !col2Text.contains("views", ignoreCase = true))) {
+                if (col2Bid.startsWith("MPREb_")) {
+                    if (col2Text.isNotBlank()) album = col2Text
+                    albumId = col2Bid
+                } else if (col2Text.isNotBlank() && !col2Text.contains("plays", ignoreCase = true) && !col2Text.contains("views", ignoreCase = true)) {
                     album = col2Text
                 } else if (col2Text.contains("plays", ignoreCase = true) || col2Text.contains("views", ignoreCase = true)) {
                     views = col2Text
                 }
+            }
+        }
+        if (views.isBlank()) {
+            views = when (musicVideoType) {
+                "MUSIC_VIDEO_TYPE_ATV" -> "Song"
+                "MUSIC_VIDEO_TYPE_OMV" -> "Video"
+                else -> ""
             }
         }
 
@@ -1972,23 +2024,31 @@ object YouTubeSyncEngine {
         }
         thumb = ArtworkUrlHelper.getHighResArtworkUrl(thumb, vid)
 
+        val isVerifiedMusic = musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+            musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+            albumId.isNotBlank() ||
+            MusicSourceClassifier.isTopicChannel(artist) ||
+            MusicSourceClassifier.isOfficialRecordLabel(artist)
+
         return VideoItem(
             id = vid,
             title = title,
             channelName = artist,
             channelAvatarUrl = thumb,
-            subscriberCount = "Music Track",
+            subscriberCount = "",
             thumbnailUrl = thumb,
             views = views,
             uploadTime = "YouTube Music",
             duration = "3:30",
             description = "$title - $artist",
             likes = "100K",
-            isMusicTrack = true,
+            isMusicTrack = isVerifiedMusic,
             artist = artist,
             album = album,
             lyrics = "",
-            category = "Music"
+            category = if (isVerifiedMusic) "Music" else "YouTube",
+            musicVideoType = musicVideoType,
+            albumId = albumId
         )
     }
 
@@ -2027,6 +2087,23 @@ object YouTubeSyncEngine {
             }
         }
 
+        val musicVideoType = item.optJSONObject("navigationEndpoint")
+            ?.optJSONObject("watchEndpoint")
+            ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+            ?.optJSONObject("watchEndpointMusicConfig")
+            ?.optString("musicVideoType", "").orEmpty()
+            .ifBlank {
+                item.optJSONObject("thumbnailOverlay")
+                    ?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                    ?.optJSONObject("content")
+                    ?.optJSONObject("musicPlayButtonRenderer")
+                    ?.optJSONObject("playNavigationEndpoint")
+                    ?.optJSONObject("watchEndpoint")
+                    ?.optJSONObject("watchEndpointMusicSupportedConfigs")
+                    ?.optJSONObject("watchEndpointMusicConfig")
+                    ?.optString("musicVideoType", "").orEmpty()
+            }
+
         var thumb = "https://img.youtube.com/vi/$vid/hqdefault.jpg"
         val thumbs = item.optJSONObject("thumbnailRenderer")
             ?.optJSONObject("musicThumbnailRenderer")
@@ -2040,23 +2117,29 @@ object YouTubeSyncEngine {
         }
         thumb = ArtworkUrlHelper.getHighResArtworkUrl(thumb, vid)
 
+        val isVerifiedMusic = musicVideoType == "MUSIC_VIDEO_TYPE_ATV" ||
+            musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||
+            MusicSourceClassifier.isTopicChannel(artist) ||
+            MusicSourceClassifier.isOfficialRecordLabel(artist)
+
         return VideoItem(
             id = vid,
             title = title,
             channelName = artist,
             channelAvatarUrl = thumb,
-            subscriberCount = "Music Track",
+            subscriberCount = "",
             thumbnailUrl = thumb,
-            views = "Popular",
+            views = if (musicVideoType == "MUSIC_VIDEO_TYPE_ATV") "Song" else if (musicVideoType == "MUSIC_VIDEO_TYPE_OMV") "Video" else "",
             uploadTime = "YouTube Music",
             duration = "3:45",
             description = "$title - $artist",
             likes = "50K",
-            isMusicTrack = true,
+            isMusicTrack = isVerifiedMusic,
             artist = artist,
-            album = "YouTube Music",
+            album = "Single",
             lyrics = "",
-            category = "Music"
+            category = if (isVerifiedMusic) "Music" else "YouTube",
+            musicVideoType = musicVideoType
         )
     }
 
