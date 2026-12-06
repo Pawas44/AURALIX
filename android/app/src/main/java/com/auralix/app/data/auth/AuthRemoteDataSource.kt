@@ -182,7 +182,8 @@ object AuthRemoteDataSource {
         challengeNonce: String,
         devicePublicKeySpki: String,
         deviceSignature: String,
-        integrityToken: String? = null
+        integrityToken: String? = null,
+        androidDeviceId: String = ""
     ): RemoteLoginResponse {
         val postData = JSONObject().apply {
             put("id", "login")
@@ -195,6 +196,9 @@ object AuthRemoteDataSource {
             put("challenge_nonce", challengeNonce)
             put("device_public_key", devicePublicKeySpki)
             put("device_signature", deviceSignature)
+            if (androidDeviceId.isNotBlank()) {
+                put("android_device_id", androidDeviceId)
+            }
             if (!integrityToken.isNullOrBlank()) {
                 put("integrity_token", integrityToken)
             }

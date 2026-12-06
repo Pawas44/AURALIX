@@ -19,10 +19,13 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.auralix.app.data.update.AppUpdateManager
 import com.auralix.app.domain.repository.MandatoryUpdateState
 
 @Composable
@@ -111,6 +115,10 @@ fun MandatoryUpdateScreen(
     onRetry: () -> Unit
 ) {
     val context = LocalContext.current
+    val isDownloading by AppUpdateManager.isDownloading.collectAsState()
+    val progress by AppUpdateManager.downloadProgress.collectAsState()
+    val bytesText by AppUpdateManager.downloadBytesText.collectAsState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -131,7 +139,7 @@ fun MandatoryUpdateScreen(
                 Icon(
                     imageVector = Icons.Filled.SystemUpdate,
                     contentDescription = "Update Required",
-                    tint = Color(0xFF8B5CF6),
+                    tint = Color(0xFFF43F5E),
                     modifier = Modifier.size(56.dp)
                 )
                 Spacer(modifier = Modifier.height(16.dp))
@@ -157,8 +165,43 @@ fun MandatoryUpdateScreen(
                         fontSize = 12.sp
                     )
                 }
+                if (isDownloading || bytesText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0, 100) / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp),
+                        color = Color(0xFFF43F5E),
+                        trackColor = Color.White.copy(alpha = 0.12f)
+                    )
+                    if (bytesText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = bytesText,
+                            color = Color(0xFFB3B3C6),
+                            fontSize = 11.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(20.dp))
                 Button(
+                    onClick = {
+                        AppUpdateManager.downloadAndInstallFromUrl(context, updateState.updateUrl)
+                    },
+                    enabled = !isDownloading,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD91E53)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isDownloading) "Downloading Update ($progress%)..." else "Update In-Place Now",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
                     onClick = {
                         try {
                             val targetUrl = updateState.updateUrl.ifBlank {
@@ -167,12 +210,11 @@ fun MandatoryUpdateScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)))
                         } catch (_: Exception) {}
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B5CF6)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Update Now", color = Color.White)
+                    Text("Open Release Page", color = Color.White)
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = onRetry,
                     modifier = Modifier.fillMaxWidth()

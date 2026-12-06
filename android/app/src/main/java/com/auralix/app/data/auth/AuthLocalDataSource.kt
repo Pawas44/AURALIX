@@ -37,15 +37,20 @@ object AuthLocalDataSource {
         }
     }
 
-    fun getDeviceHwid(context: Context): String {
-        val pubSpki = DeviceKeyManager.getPublicKeySpkiBase64()
-        if (pubSpki.isNotBlank()) return pubSpki.take(24)
+    fun getScopedAndroidId(context: Context): String {
         return try {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+                ?.takeIf { it.isNotBlank() }
                 ?: "AURALIX_DEV_${Build.MODEL}"
         } catch (_: Exception) {
             "AURALIX_DEV_${Build.MODEL}"
         }
+    }
+
+    fun getDeviceHwid(context: Context): String {
+        val pubSpki = DeviceKeyManager.getPublicKeySpkiBase64()
+        if (pubSpki.isNotBlank()) return pubSpki.take(24)
+        return getScopedAndroidId(context)
     }
 
     fun isExpired(isoTimestamp: String, nowMs: Long = System.currentTimeMillis()): Boolean {

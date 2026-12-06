@@ -82,12 +82,13 @@ class MainActivity : AppCompatActivity() {
         com.auralix.app.data.GoogleDriveBackupEngine.init(this)
         com.auralix.app.data.ListenTogetherEngine.init(this)
 
+        com.auralix.app.data.AppUpdateManager.checkForUpdates(this)
+        com.auralix.app.data.AppUpdateManager.startPeriodicChecks(this)
+
         if (com.auralix.app.data.AuthManager.verifySessionToken(this)) {
             CoroutineScope(Dispatchers.IO).launch {
                 com.auralix.app.data.GoogleDriveBackupEngine.checkAndAutoRestoreOnInstall(this@MainActivity)
                 com.auralix.app.data.YouTubeSyncEngine.syncAllUserData()
-                com.auralix.app.data.AppUpdateManager.checkForUpdates(this@MainActivity)
-                com.auralix.app.data.AppUpdateManager.startPeriodicChecks(this@MainActivity)
             }
         }
 
@@ -127,6 +128,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     else -> {
                         com.auralix.app.ui.screens.LoginScreen()
+                        com.auralix.app.ui.components.AppUpdateDialog()
                     }
                 }
             }
@@ -136,6 +138,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         checkClipboardForSharedPlaylist()
+        com.auralix.app.data.AppUpdateManager.resumePendingInstallIfPermitted(this)
+        com.auralix.app.data.AppUpdateManager.checkForUpdates(this)
         com.auralix.app.data.AuthManager.refreshAndValidateSession(this)
         if (com.auralix.app.data.AuthManager.verifySessionToken(this)) {
             if (com.auralix.app.data.YouTubeSyncEngine.hasAuthCookies()) {
@@ -143,7 +147,6 @@ class MainActivity : AppCompatActivity() {
                     com.auralix.app.data.YouTubeSyncEngine.syncAllUserData()
                 }
             }
-            com.auralix.app.data.AppUpdateManager.checkForUpdates(this)
         } else if (com.auralix.app.data.AuthManager.isLoggedIn.value) {
             com.auralix.app.data.AuthManager.logout(this)
         }

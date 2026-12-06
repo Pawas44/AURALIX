@@ -282,7 +282,8 @@ object AuthRepositoryImpl : AuthRepository {
                     challengeNonce = nonce,
                     devicePublicKeySpki = pubKey,
                     deviceSignature = signature,
-                    integrityToken = piToken
+                    integrityToken = piToken,
+                    androidDeviceId = AuthLocalDataSource.getScopedAndroidId(context)
                 )
             ) {
                 is AuthRemoteDataSource.RemoteLoginResponse.Success -> {
