@@ -48,11 +48,14 @@ object IntegrityMonitor {
         "xposed"
     )
 
-    private val SUSPICIOUS_STACK_CLASSES = listOf(
+    private val ACTIVE_HOOK_STACK_CLASSES = listOf(
+        "re.frida"
+    )
+
+    private val ENVIRONMENT_STACK_CLASSES = listOf(
         "de.robv.android.xposed",
         "org.lsposed",
-        "com.saurik.substrate",
-        "re.frida"
+        "com.saurik.substrate"
     )
 
     internal fun parseTracerPidFromStatus(statusContent: String): Int {
@@ -192,8 +195,8 @@ object IntegrityMonitor {
             }
         }
 
-        // 5. Debugger / TracerPid detection
-        if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) {
+        // 5. Active debugger check (release builds only; ptrace status recorded as risk signal to prevent OEM false positives)
+        if (!BuildConfig.DEBUG && (Debug.isDebuggerConnected() || Debug.waitingForDebugger())) {
             critical.add("JAVA_DEBUGGER")
         }
 
@@ -202,7 +205,7 @@ object IntegrityMonitor {
             if (statusFile.exists()) {
                 val tracerPid = parseTracerPidFromStatus(statusFile.readText())
                 if (tracerPid > 0) {
-                    critical.add("NATIVE_TRACER")
+                    risks.add("native_tracer_attached")
                 }
             }
         } catch (_: Exception) {}
@@ -230,19 +233,22 @@ object IntegrityMonitor {
             }
         } catch (_: Exception) {}
 
-        // Stack-trace hook frame scan (catches active Xposed/LSPosed/Substrate/Frida hooks targeting this process)
+        // Stack-trace scan: block only active Frida frames; treat Xposed/LSPosed system frames as risk signals
         try {
             val stack = Throwable().stackTrace
             for (frame in stack) {
                 val cls = frame.className.lowercase()
-                if (SUSPICIOUS_STACK_CLASSES.any { cls.contains(it) }) {
+                if (ACTIVE_HOOK_STACK_CLASSES.any { cls.contains(it) }) {
                     critical.add("HOOK_STACK_FRAME")
                     break
+                }
+                if (ENVIRONMENT_STACK_CLASSES.any { cls.contains(it) }) {
+                    risks.add("environment_hook_frame")
                 }
             }
         } catch (_: Exception) {}
 
-        // Known Frida agent binaries on disk
+        // Known Frida agent binaries on disk (signal only unless mapped in process memory)
         val suspiciousBinaries = arrayOf(
             "/data/local/tmp/frida-server",
             "/data/local/tmp/re.frida.server",
@@ -253,7 +259,7 @@ object IntegrityMonitor {
         for (path in suspiciousBinaries) {
             try {
                 if (File(path).exists()) {
-                    critical.add("FRIDA_BINARY")
+                    risks.add("frida_binary_on_disk")
                     break
                 }
             } catch (_: Exception) {}

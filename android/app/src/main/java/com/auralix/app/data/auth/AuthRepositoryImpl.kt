@@ -131,8 +131,7 @@ object AuthRepositoryImpl : AuthRepository {
             val versionCode = AuthLocalDataSource.getInstalledVersionCode(context)
             val versionName = AuthLocalDataSource.getInstalledVersionName(context)
             val nonce = AuthRemoteDataSource.requestChallengeNonce("validate", versionCode).orEmpty()
-            val pubKey = DeviceKeyManager.getPublicKeySpkiBase64()
-            val signature = if (nonce.isNotBlank() && pubKey.isNotBlank()) {
+            val proof = if (nonce.isNotBlank()) {
                 val payload = DeviceKeyManager.buildCanonicalSigningPayload(
                     action = "validate",
                     username = current.username,
@@ -141,8 +140,15 @@ object AuthRepositoryImpl : AuthRepository {
                     packageName = currentAssessment.packageName,
                     certSha256 = currentAssessment.signingCertSha256
                 )
-                DeviceKeyManager.signPayload(payload)
-            } else ""
+                DeviceKeyManager.signChallenge(payload)
+            } else {
+                DeviceKeyManager.DeviceProof(
+                    publicKeySpki = DeviceKeyManager.getPublicKeySpkiBase64(),
+                    signature = ""
+                )
+            }
+            val pubKey = proof.publicKeySpki
+            val signature = proof.signature
 
             val piToken = if (nonce.isNotBlank()) {
                 when (val pi = PlayIntegrityHelper.requestIntegrityToken(context, nonce)) {
@@ -256,8 +262,7 @@ object AuthRepositoryImpl : AuthRepository {
                 return@launch
             }
 
-            val pubKey = DeviceKeyManager.getPublicKeySpkiBase64()
-            val payload = DeviceKeyManager.buildCanonicalSigningPayload(
+            val prePayload = DeviceKeyManager.buildCanonicalSigningPayload(
                 action = "login",
                 username = username,
                 nonce = nonce,
@@ -265,7 +270,9 @@ object AuthRepositoryImpl : AuthRepository {
                 packageName = assessment.packageName,
                 certSha256 = assessment.signingCertSha256
             )
-            val signature = if (pubKey.isNotBlank()) DeviceKeyManager.signPayload(payload) else ""
+            val proof = DeviceKeyManager.signChallenge(prePayload)
+            val pubKey = proof.publicKeySpki
+            val signature = proof.signature
             val piToken = when (val pi = PlayIntegrityHelper.requestIntegrityToken(context, nonce)) {
                 is PlayIntegrityHelper.IntegrityTokenOutcome.Token -> pi.value
                 is PlayIntegrityHelper.IntegrityTokenOutcome.Unavailable -> null

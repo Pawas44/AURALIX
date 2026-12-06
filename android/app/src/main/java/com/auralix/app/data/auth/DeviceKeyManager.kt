@@ -38,6 +38,12 @@ object DeviceKeyManager {
         ).joinToString("|")
     }
 
+    data class DeviceProof(
+        val publicKeySpki: String,
+        val signature: String
+    )
+
+    @Synchronized
     private fun generateFreshKeyPair(): KeyPair {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         try {
@@ -58,6 +64,7 @@ object DeviceKeyManager {
         return kpg.generateKeyPair()
     }
 
+    @Synchronized
     private fun getOrCreateKeyPair(): KeyPair {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existingPrivate = ks.getKey(KEY_ALIAS, null) as? PrivateKey
@@ -68,6 +75,7 @@ object DeviceKeyManager {
         return generateFreshKeyPair()
     }
 
+    @Synchronized
     fun getPublicKeySpkiBase64(): String {
         return try {
             val kp = getOrCreateKeyPair()
@@ -77,26 +85,32 @@ object DeviceKeyManager {
         }
     }
 
-    fun signPayload(payload: String): String {
-        return try {
-            val kp = getOrCreateKeyPair()
+    @Synchronized
+    fun signChallenge(payload: String): DeviceProof {
+        fun signWithPair(kp: KeyPair): DeviceProof {
+            val pub = Base64.encodeToString(kp.public.encoded, Base64.NO_WRAP)
             val sig = Signature.getInstance("SHA256withECDSA").apply {
                 initSign(kp.private)
                 update(payload.toByteArray(Charsets.UTF_8))
             }
-            Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
+            val sigB64 = Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
+            return DeviceProof(publicKeySpki = pub, signature = sigB64)
+        }
+
+        return try {
+            signWithPair(getOrCreateKeyPair())
         } catch (_: Exception) {
-            // If Keystore entry was invalidated by OS/lockscreen change, regenerate cleanly once
+            // Regenerate atomically and return BOTH the new public key and matching signature
             try {
-                val kp = generateFreshKeyPair()
-                val sig = Signature.getInstance("SHA256withECDSA").apply {
-                    initSign(kp.private)
-                    update(payload.toByteArray(Charsets.UTF_8))
-                }
-                Base64.encodeToString(sig.sign(), Base64.NO_WRAP)
+                signWithPair(generateFreshKeyPair())
             } catch (_: Exception) {
-                ""
+                DeviceProof(publicKeySpki = "", signature = "")
             }
         }
+    }
+
+    @Synchronized
+    fun signPayload(payload: String): String {
+        return signChallenge(payload).signature
     }
 }

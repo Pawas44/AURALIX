@@ -246,8 +246,10 @@ object AuthRemoteDataSource {
                     expiresAt = expiresAt,
                     mandatoryUpdate = optionalUpdate
                 )
-            } else if (code in setOf("INTEGRITY_FAILED", "DEVICE_PROOF_INVALID", "PLAY_INTEGRITY_FAILED", "PLAY_INTEGRITY_REQUIRED")) {
+            } else if (code in setOf("INTEGRITY_FAILED", "PLAY_INTEGRITY_FAILED", "PLAY_INTEGRITY_REQUIRED")) {
                 RemoteLoginResponse.SecurityRejected("${mapServerErrorMessage(message)} [$code]")
+            } else if (code == "DEVICE_PROOF_INVALID") {
+                RemoteLoginResponse.Failure("Device security check failed ($code). Please tap Login again.")
             } else {
                 RemoteLoginResponse.Failure(mapServerErrorMessage(message))
             }
@@ -311,9 +313,14 @@ object AuthRemoteDataSource {
                     mandatoryUpdate = parseVersionPolicy(json.optJSONObject("version_policy"))
                 )
             } else {
-                val isSecurity = code in setOf("INTEGRITY_FAILED", "DEVICE_PROOF_INVALID", "PLAY_INTEGRITY_FAILED")
+                val isSecurity = code in setOf("INTEGRITY_FAILED", "PLAY_INTEGRITY_FAILED")
+                val reasonMsg = if (code == "DEVICE_PROOF_INVALID") {
+                    "Session verification expired. Please sign in again."
+                } else {
+                    json.optString("message", "Session invalid")
+                }
                 SessionValidationResult.Invalid(
-                    reason = json.optString("message", "Session invalid"),
+                    reason = reasonMsg,
                     isTamperOrSecurity = isSecurity
                 )
             }
