@@ -71,4 +71,34 @@ class Phase3FeatureLayerTest {
         engine.markInitialHomeLoaded("acctA:true")
         org.junit.Assert.assertFalse(engine.needsInitialHomeLoad("acctA:true"))
     }
+
+    @Test
+    fun youTubeMusicScreen_isSamePlayingTrackMatchesResolvedSpotifyAndTitle() {
+        val spotifyMixSong = com.auralix.app.model.VideoItem(
+            id = "spotify_4uLU6hMCjMI75M1A2tKUQC",
+            title = "Blinding Lights",
+            channelName = "The Weeknd",
+            channelAvatarUrl = "",
+            thumbnailUrl = "",
+            views = "Song",
+            uploadTime = "",
+            duration = "3:20",
+            isMusicTrack = true,
+            artist = "The Weeknd"
+        )
+        val resolvedPlaying = spotifyMixSong.copy(
+            id = "4NRXx6U8ABQ",
+            spotifyTrackId = "4uLU6hMCjMI75M1A2tKUQC",
+            matchedYouTubeId = "4NRXx6U8ABQ"
+        )
+        val otherSong = spotifyMixSong.copy(
+            id = "otherTrack01",
+            title = "Starboy",
+            spotifyTrackId = "different"
+        )
+
+        assertTrue(com.auralix.app.ui.screens.isSamePlayingTrack(resolvedPlaying, spotifyMixSong))
+        assertTrue(com.auralix.app.ui.screens.isSamePlayingTrack(spotifyMixSong, spotifyMixSong))
+        org.junit.Assert.assertFalse(com.auralix.app.ui.screens.isSamePlayingTrack(otherSong, spotifyMixSong))
+    }
 }

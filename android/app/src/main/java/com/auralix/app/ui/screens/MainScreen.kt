@@ -605,6 +605,7 @@ fun MainScreen() {
                             currentMode = appMode,
                             contentAlpha = miniPhase1,
                             thumbAlpha = if (morphActive) 0f else miniPhase1,
+                            dismissFraction = (miniDismissOffsetY / 115f).coerceIn(0f, 1f),
                             onExpand = { snapPlayerTo(true, 0f) },
                             onPlayPauseToggle = { PlaybackController.togglePlayPause() },
                             onClose = { PlaybackController.stop() },
@@ -644,13 +645,13 @@ fun MainScreen() {
             }
         }
 
-        // Phase 3: Full Screen Player Overlay (continuous GPU interpolation + translucent sheet reveal on drag-down)
+        // Phase 3: Full Screen Player Overlay (opaque at rest, translucent only while dragging down)
         if (p > 0.015f && currentVideo != null) {
             val video = currentVideo!!
             val ambientPrimary = remember(video.id) {
                 com.auralix.app.ui.theme.ArtworkColorExtractor.getPaletteSync(video).primary
             }
-            val sheetBgAlpha = (p * p).coerceIn(0f, 1f)
+            val sheetBgAlpha = if (p >= 0.995f && !isDraggingPlayer) 1f else (p * p).coerceIn(0f, 1f)
             val phase3Alpha = ((p - 0.10f) / 0.50f).coerceIn(0f, 1f)
             val sheetCornerDp = ((1f - p) * 28f).coerceIn(0f, 28f).dp
 
@@ -666,9 +667,9 @@ fun MainScreen() {
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
                             colors = listOf(
-                                ambientPrimary.copy(alpha = 0.24f * sheetBgAlpha),
-                                Color(0xFF0A0A0E).copy(alpha = 0.88f * sheetBgAlpha),
-                                Color(0xFF050507).copy(alpha = 0.94f * sheetBgAlpha)
+                                ambientPrimary.copy(alpha = 0.28f * sheetBgAlpha),
+                                Color(0xFF0A0A0E).copy(alpha = sheetBgAlpha),
+                                Color(0xFF050507).copy(alpha = sheetBgAlpha)
                             )
                         )
                     )

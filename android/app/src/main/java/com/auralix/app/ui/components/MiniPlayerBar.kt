@@ -46,6 +46,7 @@ fun MiniPlayerBar(
     onCastClick: () -> Unit = {},
     contentAlpha: Float = 1f,
     thumbAlpha: Float = 1f,
+    dismissFraction: Float = 0f,
     modifier: Modifier = Modifier
 ) {
     if (video == null) return
@@ -59,7 +60,8 @@ fun MiniPlayerBar(
     }
 
     val isMusic = currentMode == AppMode.YOUTUBE_MUSIC
-    val charcoalSurface = Color(0xC8171820)
+    val surfaceAlpha = if (dismissFraction <= 0.01f) 1f else (1f - dismissFraction * 0.65f).coerceIn(0.35f, 1f)
+    val charcoalSurface = Color(0xFF212121).copy(alpha = surfaceAlpha)
 
     Column(
         modifier = modifier

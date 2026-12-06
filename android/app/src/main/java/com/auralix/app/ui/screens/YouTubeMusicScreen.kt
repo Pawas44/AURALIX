@@ -238,13 +238,22 @@ fun YouTubeMusicScreen(
                                     } else if (song.album.isNotBlank() && !song.album.equals("Single", ignoreCase = true)) {
                                         " • ${song.album}"
                                     } else ""
-                                    val isActiveSong = currentTrack?.id == song.id
+                                    val isActiveSong = isSamePlayingTrack(currentTrack, song)
 
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
-                                            .background(if (isActiveSong) Color.White.copy(alpha = 0.09f) else Color.Transparent)
+                                            .background(if (isActiveSong) Color.White.copy(alpha = 0.11f) else Color.Transparent)
+                                            .then(
+                                                if (isActiveSong) {
+                                                    Modifier.border(
+                                                        1.dp,
+                                                        YTMusicRedAccent.copy(alpha = 0.45f),
+                                                        RoundedCornerShape(12.dp)
+                                                    )
+                                                } else Modifier
+                                            )
                                             .padding(horizontal = 8.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -260,6 +269,15 @@ fun YouTubeMusicScreen(
                                                 .size(52.dp)
                                                 .aspectRatio(1f)
                                                 .clip(RoundedCornerShape(6.dp))
+                                                .then(
+                                                    if (isActiveSong) {
+                                                        Modifier.border(
+                                                            1.5.dp,
+                                                            YTMusicRedAccent.copy(alpha = 0.9f),
+                                                            RoundedCornerShape(6.dp)
+                                                        )
+                                                    } else Modifier
+                                                )
                                                 .background(Color(0xFF1F202B))
                                         ) {
                                             AsyncImage(
@@ -269,56 +287,11 @@ fun YouTubeMusicScreen(
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                             if (isActiveSong) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .background(Color.Black.copy(alpha = 0.45f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    val eqInf = androidx.compose.animation.core.rememberInfiniteTransition(label = "mix_eq_${song.id}")
-                                                    val b1 by eqInf.animateFloat(
-                                                        initialValue = 0.35f,
-                                                        targetValue = if (isPlayerPlaying) 1f else 0.4f,
-                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                                            androidx.compose.animation.core.tween(380),
-                                                            androidx.compose.animation.core.RepeatMode.Reverse
-                                                        ),
-                                                        label = "b1"
-                                                    )
-                                                    val b2 by eqInf.animateFloat(
-                                                        initialValue = 0.9f,
-                                                        targetValue = if (isPlayerPlaying) 0.3f else 0.65f,
-                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                                            androidx.compose.animation.core.tween(440),
-                                                            androidx.compose.animation.core.RepeatMode.Reverse
-                                                        ),
-                                                        label = "b2"
-                                                    )
-                                                    val b3 by eqInf.animateFloat(
-                                                        initialValue = 0.45f,
-                                                        targetValue = if (isPlayerPlaying) 0.95f else 0.5f,
-                                                        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-                                                            androidx.compose.animation.core.tween(340),
-                                                            androidx.compose.animation.core.RepeatMode.Reverse
-                                                        ),
-                                                        label = "b3"
-                                                    )
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                                                        verticalAlignment = Alignment.Bottom,
-                                                        modifier = Modifier.height(14.dp)
-                                                    ) {
-                                                        listOf(b1, b2, b3).forEach { frac ->
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .width(3.dp)
-                                                                    .fillMaxHeight(frac)
-                                                                    .clip(RoundedCornerShape(1.5.dp))
-                                                                    .background(Color.White)
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                                                PlayingEqualizerOverlay(
+                                                    isPlaying = isPlayerPlaying,
+                                                    keyTag = "mix_${pageIndex}_${song.id}",
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
                                             }
                                         }
 
@@ -331,7 +304,7 @@ fun YouTubeMusicScreen(
                                         ) {
                                             Text(
                                                 text = song.title,
-                                                color = Color.White,
+                                                color = if (isActiveSong) Color(0xFFFF4D6D) else Color.White,
                                                 fontSize = 14.sp,
                                                 fontWeight = if (isActiveSong) FontWeight.Bold else FontWeight.Medium,
                                                 maxLines = 1,
@@ -340,7 +313,7 @@ fun YouTubeMusicScreen(
                                             Spacer(modifier = Modifier.height(2.dp))
                                             Text(
                                                 text = "$displayArtist$metaSuffix",
-                                                color = if (isActiveSong) Color.White.copy(alpha = 0.78f) else Color(0xFF9E9E9E),
+                                                color = if (isActiveSong) Color.White.copy(alpha = 0.82f) else Color(0xFF9E9E9E),
                                                 fontSize = 12.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
@@ -418,6 +391,8 @@ fun YouTubeMusicScreen(
                         items(spotifyTasteTracks.take(20), key = { "sp_taste_${it.id}" }) { track ->
                             SpotifyTasteCard(
                                 track = track,
+                                isActive = isSamePlayingTrack(currentTrack, track),
+                                isPlaying = isPlayerPlaying,
                                 onClick = { onTrackSelected(track, listOf(track)) },
                                 onLongClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -578,6 +553,8 @@ fun YouTubeMusicScreen(
                         items(tracks, key = { "because_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
+                                isActive = isSamePlayingTrack(currentTrack, track),
+                                isPlaying = isPlayerPlaying,
                                 onClick = { onTrackSelected(track, listOf(track)) },
                                 onLongClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -610,6 +587,8 @@ fun YouTubeMusicScreen(
                     items(smartFeed.continueListening, key = { "cont_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
+                            isActive = isSamePlayingTrack(currentTrack, track),
+                            isPlaying = isPlayerPlaying,
                             onClick = { onTrackSelected(track, listOf(track)) },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -648,6 +627,8 @@ fun YouTubeMusicScreen(
                     items(smartFeed.yourMostPlayed, key = { "repeat_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
+                            isActive = isSamePlayingTrack(currentTrack, track),
+                            isPlaying = isPlayerPlaying,
                             onClick = { onTrackSelected(track, listOf(track)) },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -687,6 +668,8 @@ fun YouTubeMusicScreen(
                         items(genreTracks, key = { "genre_${genre}_${it.id}" }) { track ->
                             AlbumCard(
                                 track = track,
+                                isActive = isSamePlayingTrack(currentTrack, track),
+                                isPlaying = isPlayerPlaying,
                                 onClick = { onTrackSelected(track, listOf(track)) },
                                 onLongClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -726,6 +709,8 @@ fun YouTubeMusicScreen(
                     items(smartFeed.hiddenGems, key = { "gem_${it.id}" }) { track ->
                         AlbumCard(
                             track = track,
+                            isActive = isSamePlayingTrack(currentTrack, track),
+                            isPlaying = isPlayerPlaying,
                             onClick = { onTrackSelected(track, listOf(track)) },
                             onLongClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -916,6 +901,7 @@ fun YouTubeMusicScreen(
 
                         // 3 Preview Song Rows inside Community Card
                         previewTracks.forEach { song ->
+                            val isActiveCommunity = isSamePlayingTrack(currentTrack, song)
                             val songArt = song.artist.ifBlank { song.channelName }
                             val subMeta = if (song.views.isNotBlank() && !song.views.equals("Song", ignoreCase = true)) {
                                 "$songArt • ${song.views}"
@@ -926,6 +912,7 @@ fun YouTubeMusicScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isActiveCommunity) Color.White.copy(alpha = 0.08f) else Color.Transparent)
                                     .combinedClickable(
                                         onClick = { onTrackSelected(song, pl.videos) },
                                         onLongClick = {
@@ -933,27 +920,38 @@ fun YouTubeMusicScreen(
                                             longPressedTrack = song to pl.videos
                                         }
                                     )
-                                    .padding(vertical = 5.dp),
+                                    .padding(vertical = 5.dp, horizontal = if (isActiveCommunity) 6.dp else 0.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                AsyncImage(
-                                    model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
-                                    contentDescription = song.title,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color(0xFF1F1F24))
-                                )
+                                ) {
+                                    AsyncImage(
+                                        model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
+                                        contentDescription = song.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (isActiveCommunity) {
+                                        PlayingEqualizerOverlay(
+                                            isPlaying = isPlayerPlaying,
+                                            keyTag = "comm_${pl.id}_${song.id}",
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.width(12.dp))
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = song.title,
-                                        color = Color.White,
+                                        color = if (isActiveCommunity) Color(0xFFFF4D6D) else Color.White,
                                         fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = if (isActiveCommunity) FontWeight.Bold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1432,6 +1430,8 @@ private fun TrackOptionsBottomSheet(
 @Composable
 private fun AlbumCard(
     track: VideoItem,
+    isActive: Boolean = false,
+    isPlaying: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
@@ -1451,6 +1451,11 @@ private fun AlbumCard(
             modifier = Modifier
                 .size(140.dp)
                 .clip(RoundedCornerShape(8.dp))
+                .then(
+                    if (isActive) {
+                        Modifier.border(1.5.dp, YTMusicRedAccent.copy(alpha = 0.9f), RoundedCornerShape(8.dp))
+                    } else Modifier
+                )
         ) {
             AsyncImage(
                 model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
@@ -1458,13 +1463,20 @@ private fun AlbumCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isActive) {
+                PlayingEqualizerOverlay(
+                    isPlaying = isPlaying,
+                    keyTag = "album_${track.id}",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = track.title,
-            color = Color.White,
+            color = if (isActive) Color(0xFFFF4D6D) else Color.White,
             fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1634,6 +1646,8 @@ private fun HomeAlbumCard(
 @Composable
 private fun SpotifyTasteCard(
     track: VideoItem,
+    isActive: Boolean = false,
+    isPlaying: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
 ) {
@@ -1649,6 +1663,11 @@ private fun SpotifyTasteCard(
             modifier = Modifier
                 .size(130.dp)
                 .clip(RoundedCornerShape(10.dp))
+                .then(
+                    if (isActive) {
+                        Modifier.border(1.5.dp, Color(0xFF1DB954), RoundedCornerShape(10.dp))
+                    } else Modifier
+                )
                 .background(Color(0xFF1C1C1C))
         ) {
             AsyncImage(
@@ -1657,6 +1676,13 @@ private fun SpotifyTasteCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            if (isActive) {
+                PlayingEqualizerOverlay(
+                    isPlaying = isPlaying,
+                    keyTag = "sp_${track.id}",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             // Spotify badge in bottom-right corner
             Box(
                 modifier = Modifier
@@ -1691,5 +1717,88 @@ private fun SpotifyTasteCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+internal fun isSamePlayingTrack(current: VideoItem?, candidate: VideoItem): Boolean {
+    if (current == null) return false
+    if (current.id == candidate.id) return true
+    if (current.matchedYouTubeId.isNotBlank() && current.matchedYouTubeId == candidate.id) return true
+    if (candidate.matchedYouTubeId.isNotBlank() && candidate.matchedYouTubeId == current.id) return true
+    if (current.spotifyTrackId.isNotBlank()) {
+        val stripped = candidate.id.removePrefix("spotify_")
+        if (current.spotifyTrackId == candidate.spotifyTrackId || current.spotifyTrackId == stripped) {
+            return true
+        }
+    }
+    val curTitle = com.auralix.app.data.MusicMetadataEngine.normalizeMatchKey(current.originalTitle.ifBlank { current.title })
+    val candTitle = com.auralix.app.data.MusicMetadataEngine.normalizeMatchKey(candidate.originalTitle.ifBlank { candidate.title })
+    if (curTitle.isNotBlank() && curTitle == candTitle) {
+        val curArt = com.auralix.app.data.MusicMetadataEngine.normalizeMatchKey(
+            current.originalArtist.ifBlank { current.artist.ifBlank { current.channelName } }
+        )
+        val candArt = com.auralix.app.data.MusicMetadataEngine.normalizeMatchKey(
+            candidate.originalArtist.ifBlank { candidate.artist.ifBlank { candidate.channelName } }
+        )
+        if (curArt.isBlank() || candArt.isBlank() || curArt == candArt || curArt.contains(candArt) || candArt.contains(curArt)) {
+            return true
+        }
+    }
+    return false
+}
+
+@Composable
+private fun PlayingEqualizerOverlay(
+    isPlaying: Boolean,
+    keyTag: String,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.background(Color.Black.copy(alpha = 0.52f)),
+        contentAlignment = Alignment.Center
+    ) {
+        val eqInf = androidx.compose.animation.core.rememberInfiniteTransition(label = "eq_$keyTag")
+        val b1 by eqInf.animateFloat(
+            initialValue = 0.35f,
+            targetValue = if (isPlaying) 1f else 0.42f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(360),
+                androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "b1"
+        )
+        val b2 by eqInf.animateFloat(
+            initialValue = 0.92f,
+            targetValue = if (isPlaying) 0.28f else 0.68f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(430),
+                androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "b2"
+        )
+        val b3 by eqInf.animateFloat(
+            initialValue = 0.48f,
+            targetValue = if (isPlaying) 0.96f else 0.50f,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                androidx.compose.animation.core.tween(320),
+                androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "b3"
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+            verticalAlignment = Alignment.Bottom,
+            modifier = Modifier.height(15.dp)
+        ) {
+            listOf(b1, b2, b3).forEach { frac ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight(frac.coerceIn(0.25f, 1f))
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(if (isPlaying) Color(0xFFFF4D6D) else Color.White.copy(alpha = 0.85f))
+                )
+            }
+        }
     }
 }
