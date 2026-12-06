@@ -1,86 +1,69 @@
-# AURALIX — Multi-Platform Client (Android & iOS)
+# AURALIX — Android Client
 
-A sleek, dual-mode client inspired by **YouTube** and **YouTube Music**, available natively for both **Android** and **Apple iOS**.
+A sleek, dual-mode client inspired by **YouTube** and **YouTube Music**, built natively for **Android** with Kotlin and Jetpack Compose.
 
 ---
 
 ## 📂 Project Architecture
 
-```
+```text
 AURALIX/
 ├── .github/
 │   └── workflows/
-│       └── build-ios.yml       # Cloud CI/CD: Automated builds for Android APK & iOS IPA
+│       └── build-android.yml   # Cloud CI/CD: Automated builds & GitHub Releases for Android APK
 ├── android/                    # Android Native App (Kotlin + Jetpack Compose)
 │   ├── app/
+│   │   ├── auralix.keystore    # Release/Debug signing keystore
 │   │   └── src/main/java/com/videoguard/app/
-│   │       ├── data/           # Repositories & Search Engines
-│   │       ├── model/          # Data Models (VideoItem, UserAccount, etc.)
-│   │       ├── service/        # Playback controllers & background services
-│   │       ├── ui/
-│   │       │   ├── components/ # TopBar, BottomBar, MiniPlayer, Cards
-│   │       │   ├── screens/    # Feed, Music Home, Player, You, Search
-│   │       │   └── theme/      # Colors, Typography & LiquidGlass design
-│   │       └── MainActivity.kt
+│   │       ├── audio/          # EqualizerEngine (10-band EQ, Bass Boost, Virtualizer, Reverb)
+│   │       ├── cast/           # Google Cast integration
+│   │       ├── data/           # Repositories, InnerTube sync, Search, Lyrics, Backup & Jam
+│   │       ├── model/          # Data Models (VideoItem, UserAccount, UserPlaylist, AppMode)
+│   │       ├── recommendation/ # Local taste profile & personalized mix generators
+│   │       ├── service/        # MediaPlaybackService & PlaybackController
+│   │       └── ui/
+│   │           ├── components/ # TopBar, BottomBar, MiniPlayer, Player Overlay, Sheets
+│   │           ├── screens/    # Feed, Music Home, Player, Library, You, Search, Support
+│   │           └── theme/      # Colors, Typography & LiquidGlass design
 │   ├── build.gradle.kts
 │   └── gradlew
-├── ios/                        # iOS Native App (Swift 5 + SwiftUI)
-│   ├── VideoGuard.xcodeproj    # Native Xcode Project (Target iOS 16+)
-│   └── VideoGuard/
-│       ├── Data/               # Repositories & Search Engine
-│       ├── Models/             # AppMode, VideoItem, UserPlaylist, etc.
-│       ├── Services/           # MediaPlaybackService (ObservableObject)
-│       ├── Theme/              # Colors & Dark Mode schemes
-│       ├── Views/
-│       │   ├── Components/     # TopBar, MiniPlayer, BottomNav, Controls
-│       │   └── Screens/        # YouTubeFeed, MusicHome, Player, Search, etc.
-│       ├── Assets.xcassets     # App Icons & Colors
-│       ├── Info.plist
-│       └── VideoGuardApp.swift # SwiftUI App Entry Point
+├── docs/
+│   └── index.html              # GitHub Pages playlist deep-link fallback
+├── index.html                  # Shared playlist deep-link landing page
+├── build-android.cmd           # Local Windows debug APK build helper
 ├── .gitignore
 └── README.md
 ```
 
 ---
 
-## ✨ Features (Both Android & iOS)
+## ✨ Features
 
 - 🌓 **Dual Modes**: Seamlessly switch between **YouTube** and **YouTube Music** styling on the fly.
-- 🎬 **Video Feed**: Category filters, responsive video cards with duration badges, view counts, and channel metadata.
-- 🎵 **Music Player**:
-  - Full-screen player with high-res artwork, lyrics drawer, progress slider, and seek controls.
-  - Shuffle, Repeat One, Repeat All, Next, and Previous queue navigation.
-- 📱 **Mini Player**: Floating mini-player at the bottom across all screens with live playback progress and controls.
-- 🔍 **Live Search**: Instant search engine with trending topics, query suggestions, and category filtering.
-- 📚 **Library & Channels**: Watch history, playlists (Liked Videos, Watch Later, Workout, Chill, Coding), and custom channel screens.
-- ☁️ **Cloud CI/CD**: Automatic simultaneous `.apk` and `.ipa` builds using GitHub Actions — **no local Mac required!**
+- 🎬 **Video & Music Playback**: Background audio, floating mini-player, full-screen video mode, offline downloads, and ghost caching.
+- 🎛️ **Studio Equalizer & Reverb**: 10-band ISO EQ, 12 presets, Bass Boost, 3D Virtualizer, and reverb presets.
+- 🎤 **Synchronized Lyrics**: Real-time LRCLIB karaoke lyrics, timing offset adjustment, transliteration, and shareable lyric cards.
+- 🧠 **Smart Recommendations**: Local taste profile with Discover Weekly, Daily Mixes, Song Mixes, and strict Music/Video separation.
+- 👥 **Listen Together (Live Jam)**: Real-time collaborative listening rooms with synced playback, chat, and floating reactions.
+- 🔗 **1-Click Playlist Sharing & Import**: GZIP-compressed deep links plus Spotify / Apple Music / Amazon Music / plain-text tracklist import.
+- 📺 **Google Cast & Android Auto**: Cast audio directly or browse queues/downloads in Android Auto.
+- ☁️ **Automated CI/CD**: GitHub Actions automatically builds signed `AURALIX.apk` releases on pushes to `main`.
 
 ---
 
 ## 📲 How to Download & Install
 
-### 1. Download Latest Builds
-1. Navigate to the [Latest GitHub Release](https://github.com/Pawas44/AURALIX/releases/latest) (or check [GitHub Actions Runs](https://github.com/Pawas44/AURALIX/actions)).
-2. Download directly under **Assets**:
-   - **`AURALIX.apk`**: Android installer.
-   - **`AURALIX.ipa`**: iOS installer.
+1. Navigate to the [Latest GitHub Release](https://github.com/Pawas44/AURALIX/releases/latest) (or [GitHub Actions](https://github.com/Pawas44/AURALIX/actions)).
+2. Download **`AURALIX.apk`** under **Assets**.
+3. Open `AURALIX.apk` on your Android device and tap **Install**.
 
 ---
 
-### 2. Installation on Android Devices
-1. Download `AURALIX.apk` directly from the latest release.
-2. Transfer it to your Android device.
-3. Tap on `AURALIX.apk` and select **Install**.
+## 🛠️ Local Build (Windows)
 
----
+Run `build-android.cmd` or execute Gradle directly:
 
-### 3. Installation on Apple iPhone / iPad (No Jailbreak Needed)
-
-#### Using Sideloadly (Recommended)
-1. Download [Sideloadly](https://sideloadly.io/) on Windows or Mac.
-2. Connect your iPhone to your PC using a USB cable.
-3. Download `AURALIX.ipa` directly from the latest release.
-4. Drag `AURALIX.ipa` into Sideloadly, enter your Apple ID, and click **Start**.
-5. Once finished, on the iPhone:
-   - Go to **Settings > General > VPN & Device Management** and tap **Trust**.
-   - If on iOS 16+, go to **Settings > Privacy & Security > Developer Mode** and turn it **ON** (phone reboots once).
+```cmd
+cd android
+gradlew.bat assembleDebug
+```
