@@ -109,6 +109,7 @@ fun MusicPlayerScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showEqualizerSheet by remember { mutableStateOf(false) }
     var showAudioQualitySheet by remember { mutableStateOf(false) }
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCastSheet by remember { mutableStateOf(false) }
     var showMoreOptionsSheet by remember { mutableStateOf(false) }
@@ -531,7 +532,7 @@ fun MusicPlayerScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    onClick = { showSettingsSheet = true },
+                    onClick = { showSleepTimerDialog = true },
                     shape = RoundedCornerShape(20.dp),
                     color = Color(0xF21C1E30),
                     border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB39DDB).copy(alpha = 0.6f)),
@@ -794,20 +795,19 @@ fun MusicPlayerScreen(
                 }
         ) {
             if (showInPlayerLyrics) {
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
+                    val artSize = minOf(maxWidth - 76.dp, (maxHeight - 36.dp).coerceAtLeast(180.dp))
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        // Poster Area with Floating Synchronized Lyrics (Same exact dimensions as the album artwork carousel)
+                        // Poster Area with Floating Synchronized Lyrics (Bound cleanly to available height)
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 38.dp)
-                                .aspectRatio(1f)
+                                .size(artSize)
                                 .shadow(
                                     elevation = 22.dp,
                                     shape = RoundedCornerShape(18.dp),
@@ -1046,10 +1046,11 @@ fun MusicPlayerScreen(
                         ArtworkColorExtractor.extractPalette(context, itemTrack)
                     }
 
-                    Box(
+                    BoxWithConstraints(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
+                        val artSize = minOf(maxWidth, (maxHeight - 36.dp).coerceAtLeast(180.dp))
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
@@ -1059,8 +1060,7 @@ fun MusicPlayerScreen(
                                 heartSize = 46.dp,
                                 onSingleTap = { showInPlayerLyrics = true },
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .aspectRatio(1f)
+                                    .size(artSize)
                                     .graphicsLayer {
                                         val scale = androidx.compose.ui.util.lerp(0.88f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
                                         val alpha = androidx.compose.ui.util.lerp(0.45f, 1f, 1f - pageOffset.coerceIn(0f, 1f))
@@ -1086,7 +1086,7 @@ fun MusicPlayerScreen(
 
                             // Audio visualizer bar when playing on the active page
                             if (pageIndex == pagerState.currentPage && isPlaying) {
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1110,7 +1110,7 @@ fun MusicPlayerScreen(
                                     )
                                 }
                             } else {
-                                Spacer(modifier = Modifier.height(32.dp))
+                                Spacer(modifier = Modifier.height(28.dp))
                             }
                         }
                     }
@@ -1551,6 +1551,10 @@ fun MusicPlayerScreen(
         com.videoguard.app.ui.components.AudioQualityBottomSheet(onDismiss = { showAudioQualitySheet = false })
     }
 
+    if (showSleepTimerDialog) {
+        com.videoguard.app.ui.components.SleepTimerDialog(onDismiss = { showSleepTimerDialog = false })
+    }
+
     if (showQueueSheet) {
         com.videoguard.app.ui.components.QueueBottomSheet(
             currentTrack = track,
@@ -1644,6 +1648,22 @@ fun MusicPlayerScreen(
                     onClick = {
                         showMoreOptionsSheet = false
                         showAudioQualitySheet = true
+                    }
+                )
+
+                HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
+
+                MoreOptionSheetRow(
+                    icon = Icons.Default.Bedtime,
+                    title = "Sleep Timer",
+                    subtitle = if (sleepTimerRemaining != null) {
+                        "Active: ${com.videoguard.app.service.PlaybackController.formatSleepTimerRemaining(sleepTimerRemaining)} remaining"
+                    } else {
+                        "Pause playback after a set time"
+                    },
+                    onClick = {
+                        showMoreOptionsSheet = false
+                        showSleepTimerDialog = true
                     }
                 )
 

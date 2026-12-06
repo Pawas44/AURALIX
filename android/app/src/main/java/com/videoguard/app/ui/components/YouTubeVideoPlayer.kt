@@ -406,11 +406,13 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
               window.currentVideoId = id;
               window.userWantsPlay = true;
               window.isLoadingNewVideo = true;
+              window.trackLoadTimestamp = Date.now();
+              window.didResetResumePos = false;
               setTimeout(function() {
                 if (window.currentVideoId === id) {
                   window.isLoadingNewVideo = false;
                 }
-              }, 2000);
+              }, 2200);
 
               if (window.ytPlayer && typeof window.ytPlayer.loadVideoById === 'function') {
                 try {
@@ -702,9 +704,20 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
               if (window.isLoadingNewVideo) return;
               if (window.ytPlayer && typeof window.ytPlayer.getCurrentTime === 'function' && typeof window.ytPlayer.getDuration === 'function') {
                 try {
+                  var vData = (typeof window.ytPlayer.getVideoData === 'function') ? window.ytPlayer.getVideoData() : null;
+                  if (vData && vData.video_id && window.currentVideoId && vData.video_id !== window.currentVideoId) {
+                    return;
+                  }
                   var cur = window.ytPlayer.getCurrentTime();
                   var dur = window.ytPlayer.getDuration();
                   if (typeof cur === 'number' && typeof dur === 'number' && !isNaN(cur) && !isNaN(dur) && cur >= 0 && dur > 0) {
+                    if (window.trackLoadTimestamp && (Date.now() - window.trackLoadTimestamp < 2500) && cur > 3.5 && window.pendingSeekTime === null) {
+                      if (!window.didResetResumePos && typeof window.ytPlayer.seekTo === 'function') {
+                        window.didResetResumePos = true;
+                        window.ytPlayer.seekTo(0, true);
+                      }
+                      return;
+                    }
                     if (window.pendingSeekTime !== null) {
                       var elapsedSeek = Date.now() - window.lastSeekTimestamp;
                       if (elapsedSeek < 1800) {
@@ -788,8 +801,19 @@ private fun getYouTubePlayerHtml(videoId: String, quality: String = "hd1080"): S
               var state = event.data;
 
               if (state === 1) { // PLAYING
-                window.isLoadingNewVideo = false;
                 window.userWantsPlay = true;
+                var vData1 = (typeof window.ytPlayer.getVideoData === 'function') ? window.ytPlayer.getVideoData() : null;
+                if (!vData1 || !vData1.video_id || !window.currentVideoId || vData1.video_id === window.currentVideoId) {
+                  var cur1 = (typeof window.ytPlayer.getCurrentTime === 'function') ? window.ytPlayer.getCurrentTime() : 0;
+                  if (window.trackLoadTimestamp && (Date.now() - window.trackLoadTimestamp < 2200) && cur1 > 3.5 && !window.didResetResumePos) {
+                    window.didResetResumePos = true;
+                    if (typeof window.ytPlayer.seekTo === 'function') {
+                      window.ytPlayer.seekTo(0, true);
+                    }
+                  } else {
+                    window.isLoadingNewVideo = false;
+                  }
+                }
                 enforceVideoQuality(window.targetQuality);
                 if (window.AndroidBridge && window.AndroidBridge.onStateChange) {
                   window.AndroidBridge.onStateChange(1);

@@ -38,6 +38,7 @@ data class SmartHomeFeed(
     val trendingInFavouriteGenres: List<VideoItem> = emptyList(),
     val similarToPlaylist: List<VideoItem> = emptyList(),
     val moodRecommendations: List<VideoItem> = emptyList(),
+    val communityPlaylists: List<com.videoguard.app.model.UserPlaylist> = emptyList(),
     val isLoading: Boolean = false
 )
 
@@ -459,6 +460,52 @@ object RecommendationEngine {
                 )
             )
 
+            // 14. TRENDING COMMUNITY PLAYLISTS (YT Music Community + Spotify + Curated Mixes)
+            val fetchedYtCommunity = try {
+                YouTubeSyncEngine.fetchTrendingCommunityPlaylists()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val spotifyCommunity = if (isSpotifyConnected) {
+                userPlaylists.filter {
+                    (it.id.startsWith("spotify_") || it.iconType == "spotify") && it.videos.size >= 3
+                }.map { pl ->
+                    pl.copy(
+                        description = if (pl.description.isNotBlank()) pl.description else "Spotify • ${pl.videoCount} songs",
+                        videos = MusicContentClassifier.filterMusicOnly(pl.videos)
+                    )
+                }.filter { it.videos.size >= 3 }
+            } else emptyList()
+
+            val curatedFallbackCommunity = listOf(
+                com.videoguard.app.model.UserPlaylist(
+                    id = "community_trending_global",
+                    title = "Trending Community Hits",
+                    description = "YouTube & Community • ${cleanMadeForYou.size.coerceAtLeast(15)} songs",
+                    videos = (syncFeed.trendingCharts + cleanMadeForYou + VideoRepository.getMusicTracks()).distinctBy { it.id }.take(20),
+                    iconType = "music_playlist"
+                ),
+                com.videoguard.app.model.UserPlaylist(
+                    id = "community_viral_mix",
+                    title = "Viral & Most Played",
+                    description = "AURALIX Community • ${popularSources.distinctBy { it.id }.size.coerceAtLeast(15)} songs",
+                    videos = (popularSources + discoverWeeklyTracks + VideoRepository.getMusicTracks()).distinctBy { it.id }.take(20),
+                    iconType = "music_playlist"
+                ),
+                com.videoguard.app.model.UserPlaylist(
+                    id = "community_late_night",
+                    title = "Late Night Chill Mix",
+                    description = "Community Pick • ${hiddenGems.size.coerceAtLeast(12)} songs",
+                    videos = (hiddenGems + recentlyDiscovered + VideoRepository.getMusicTracks().reversed()).distinctBy { it.id }.take(20),
+                    iconType = "music_playlist"
+                )
+            ).filter { it.videos.size >= 3 }
+
+            val combinedCommunity = (fetchedYtCommunity + spotifyCommunity + curatedFallbackCommunity)
+                .distinctBy { it.id }
+                .filter { it.videos.size >= 3 }
+                .take(6)
+
             val finalFeed = SmartHomeFeed(
                 madeForYou = cleanMadeForYou,
                 recommendedForYou = cleanRecommended,
@@ -474,6 +521,7 @@ object RecommendationEngine {
                 trendingInFavouriteGenres = trendingInGenre,
                 similarToPlaylist = similarToPlaylist,
                 moodRecommendations = moodTracks,
+                communityPlaylists = combinedCommunity,
                 isLoading = false
             )
 

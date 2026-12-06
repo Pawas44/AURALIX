@@ -787,8 +787,6 @@ object PlaybackController {
 
                         val mp = android.media.MediaPlayer()
                         offlineMediaPlayer = mp
-                        com.videoguard.app.audio.EqualizerEngine.bindAudioSession(mp.audioSessionId)
-                        com.videoguard.app.audio.EqualizerEngine.attachAuxReverb(mp)
                         mp.setAudioAttributes(
                             android.media.AudioAttributes.Builder()
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -797,6 +795,8 @@ object PlaybackController {
                         )
                         // Use open FileDescriptor. DO NOT close fis while MediaPlayer is using the fd!
                         mp.setDataSource(fis.fd, 0L, f.length())
+                        com.videoguard.app.audio.EqualizerEngine.bindAudioSession(mp.audioSessionId)
+                        com.videoguard.app.audio.EqualizerEngine.attachAuxReverb(mp)
 
                         mp.isLooping = _isLoopEnabled.value
                         mp.setOnErrorListener { _, what, extra ->
@@ -824,6 +824,8 @@ object PlaybackController {
                         }
                         mp.setOnPreparedListener { preparedMp ->
                             try {
+                                com.videoguard.app.audio.EqualizerEngine.bindAudioSession(preparedMp.audioSessionId)
+                                com.videoguard.app.audio.EqualizerEngine.attachAuxReverb(preparedMp)
                                 preparedMp.start()
                                 val trueDurSec = preparedMp.duration / 1000f
                                 if (trueDurSec > 0f) {
@@ -1130,6 +1132,7 @@ object PlaybackController {
 
     fun updateProgress(current: Float, duration: Float) {
         if (isOfflineModeActive) return // Managed by offline ticker
+        if (current.isNaN() || duration.isNaN() || current < 0f) return
 
         // Debounce stale progress updates during seeking
         val pending = pendingSeekTarget
@@ -1146,9 +1149,12 @@ object PlaybackController {
             }
         }
 
-        // Debounce stale progress updates immediately following a track change
+        // Debounce stale or auto-resumed progress ticks immediately following a track change
         val elapsedTrackChange = System.currentTimeMillis() - lastTrackChangeTimeMs
-        if (elapsedTrackChange < 1800L && current > 4.0f) {
+        if (elapsedTrackChange < 2600L && current > 3.5f) {
+            return
+        }
+        if (elapsedTrackChange < 5000L && pendingSeekTarget == null && current > (_currentTimeSeconds.value + 15.0f)) {
             return
         }
 

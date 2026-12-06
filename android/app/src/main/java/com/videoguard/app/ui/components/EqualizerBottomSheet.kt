@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -62,9 +64,9 @@ fun EqualizerBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF20F1018), // Obsidian glass
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.35f)) },
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        containerColor = Color(0xFF16161B),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.30f)) },
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
             modifier = Modifier
@@ -263,108 +265,133 @@ fun EqualizerBottomSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 10-Band Sliders with Butter-Smooth Material 3 Sliders
+            // 10-Band Vertical Graphic EQ Mixer Deck (compact, smooth touch faders)
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF141522),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                shape = RoundedCornerShape(18.dp),
+                color = Color(0xFF1D1D24),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.07f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "FREQUENCY BANDS",
+                            text = "10-BAND GRAPHIC EQ",
                             color = Color(0xFFA5ABC0),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.sp
                         )
                         Text(
-                            text = "-10 dB  to  +10 dB",
-                            color = Color(0xFF717188),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
+                            text = "Drag bands (-10 to +10 dB)",
+                            color = Color(0xFF8E8E9E),
+                            fontSize = 11.sp
                         )
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    EqualizerEngine.FREQUENCIES.forEachIndexed { index, _ ->
-                        val label = EqualizerEngine.FREQUENCY_LABELS[index]
-                        val desc = EqualizerEngine.FREQUENCY_DESCRIPTIONS[index]
-                        val level = bandLevels.getOrElse(index) { 0f }
-                        val formattedDb = if (level > 0) "+${level.roundToInt()} dB" else "${level.roundToInt()} dB"
+                    val shortLabels = listOf("31", "62", "125", "250", "500", "1K", "2K", "4K", "8K", "16K")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        EqualizerEngine.FREQUENCIES.forEachIndexed { index, _ ->
+                            val level = bandLevels.getOrElse(index) { 0f }
+                            val normalized = ((level + 10f) / 20f).coerceIn(0f, 1f)
+                            val dbLabel = if (level > 0f) "+${level.roundToInt()}" else "${level.roundToInt()}"
 
-                        Column(modifier = Modifier.padding(vertical = 5.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = label,
-                                        color = Color.White,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "• $desc",
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Normal
-                                    )
-                                }
+                                Text(
+                                    text = dbLabel,
+                                    color = if (level != 0f && isEnabled) Color(0xFFC084FC) else Color(0xFF7E7E90),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
 
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (level != 0f && isEnabled) Color(0xFF8B5CF6).copy(alpha = 0.25f) else Color(0xFF222230),
-                                    border = BorderStroke(0.5.dp, if (level != 0f && isEnabled) Color(0xFFC084FC).copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f))
+                                Box(
+                                    modifier = Modifier
+                                        .height(132.dp)
+                                        .width(30.dp)
+                                        .pointerInput(isEnabled, index) {
+                                            detectVerticalDragGestures(
+                                                onDragStart = { offset ->
+                                                    if (isEnabled && size.height > 0) {
+                                                        val frac = (1f - (offset.y / size.height.toFloat())).coerceIn(0f, 1f)
+                                                        val gain = ((frac * 20f) - 10f).roundToInt().toFloat()
+                                                        EqualizerEngine.setBandLevel(index, gain)
+                                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                    }
+                                                },
+                                                onVerticalDrag = { change, _ ->
+                                                    if (isEnabled && size.height > 0) {
+                                                        change.consume()
+                                                        val frac = (1f - (change.position.y / size.height.toFloat())).coerceIn(0f, 1f)
+                                                        val gain = ((frac * 20f) - 10f).roundToInt().toFloat()
+                                                        if (gain != bandLevels.getOrElse(index) { 0f }) {
+                                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                                        }
+                                                        EqualizerEngine.setBandLevel(index, gain)
+                                                    }
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.BottomCenter
                                 ) {
-                                    Text(
-                                        text = formattedDb,
-                                        color = if (level != 0f && isEnabled) Color(0xFFD8B4FE) else Color(0xFF78788C),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    // Background rail
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .fillMaxHeight()
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFF2B2B36))
                                     )
-                                }
-                            }
-
-                            // Native Material 3 Slider (Butter smooth, zero touch conflict)
-                            Slider(
-                                value = level,
-                                onValueChange = { newGain ->
-                                    if (isEnabled) {
-                                        val rounded = newGain.roundToInt().toFloat()
-                                        if (rounded != level) {
-                                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        }
-                                        EqualizerEngine.setBandLevel(index, rounded)
+                                    // Active level fill
+                                    Box(
+                                        modifier = Modifier
+                                            .width(4.dp)
+                                            .fillMaxHeight(normalized)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(
+                                                if (isEnabled) Color(0xFF8B5CF6) else Color(0xFF454552)
+                                            )
+                                    )
+                                    // Thumb knob positioned vertically
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize(),
+                                        contentAlignment = Alignment.BottomCenter
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(bottom = (normalized * 116f).dp)
+                                                .size(16.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isEnabled) Color.White else Color(0xFF71717A))
+                                                .border(2.dp, if (isEnabled) Color(0xFFC084FC) else Color(0xFF3F3F46), CircleShape)
+                                        )
                                     }
-                                },
-                                valueRange = -10f..10f,
-                                steps = 19, // 1 dB per step
-                                enabled = isEnabled,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = Color(0xFFC084FC),
-                                    activeTrackColor = Color(0xFF8B5CF6),
-                                    inactiveTrackColor = Color(0xFF272738),
-                                    disabledThumbColor = Color(0xFF4B4B58),
-                                    disabledActiveTrackColor = Color(0xFF323242)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp)
-                            )
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = shortLabels[index],
+                                    color = Color(0xFFCCCCCC),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }

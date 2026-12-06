@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.media.audiofx.BassBoost
 import android.media.audiofx.DynamicsProcessing
+import android.media.audiofx.EnvironmentalReverb
 import android.media.audiofx.Equalizer
 import android.media.audiofx.PresetReverb
 import android.media.audiofx.Virtualizer
@@ -106,6 +107,7 @@ object EqualizerEngine {
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
     private var presetReverb: PresetReverb? = null
+    private var environmentalReverb: EnvironmentalReverb? = null
     private var activeAuxPlayerRef: WeakReference<MediaPlayer>? = null
     private var prefs: SharedPreferences? = null
     private var isInitialized = false
@@ -205,8 +207,9 @@ object EqualizerEngine {
                 enabled = _isEnabled.value
             }
 
-            // Auxiliary PresetReverb must be created on session 0 (global aux mix) per Android AudioEffect spec
+            // Auxiliary PresetReverb + Insert EnvironmentalReverb for both offline MediaPlayer and streaming audio
             ensureAuxReverbInitialized()
+            ensureEnvironmentalReverbInitialized(sessionId)
 
             applyCurrentBandLevelsToHardware()
         } catch (e: Exception) {
@@ -224,10 +227,56 @@ object EqualizerEngine {
         try { legacyEqualizer?.release() } catch (ignored: Exception) {}
         try { bassBoost?.release() } catch (ignored: Exception) {}
         try { virtualizer?.release() } catch (ignored: Exception) {}
+        try { environmentalReverb?.release() } catch (ignored: Exception) {}
         dynamicsProcessing = null
         legacyEqualizer = null
         bassBoost = null
         virtualizer = null
+        environmentalReverb = null
+    }
+
+    private fun ensureEnvironmentalReverbInitialized(sessionId: Int) {
+        try {
+            environmentalReverb?.release()
+            environmentalReverb = EnvironmentalReverb(0, sessionId)
+            applyEnvironmentalReverbParams()
+        } catch (e: Exception) {
+            environmentalReverb = null
+            Log.w(TAG, "EnvironmentalReverb init on session $sessionId: ${e.message}")
+        }
+    }
+
+    private fun applyEnvironmentalReverbParams() {
+        val env = environmentalReverb ?: return
+        val presetName = _reverbPreset.value
+        val active = _isEnabled.value && presetName != "None"
+        try {
+            if (!active) {
+                env.enabled = false
+                return
+            }
+            val mixScale = (_reverbLevelPercent.value / 100f).coerceIn(0f, 1f)
+            val (decayMs, hfRatio, levelMb, reflMb) = when (presetName) {
+                "Small Room" -> listOf(450, 750, -900, -500)
+                "Medium Room" -> listOf(900, 680, -650, -400)
+                "Large Room" -> listOf(1400, 620, -450, -350)
+                "Medium Hall" -> listOf(1900, 560, -300, -300)
+                "Large Hall" -> listOf(2800, 500, -150, -250)
+                "Plate" -> listOf(1500, 820, -200, -200)
+                else -> listOf(0, 500, -2000, -2000)
+            }
+            val scaledLevel = (-2000 + ((levelMb + 2000) * mixScale)).toInt().coerceIn(-9000, 0).toShort()
+            val scaledRefl = (-2000 + ((reflMb + 2000) * mixScale)).toInt().coerceIn(-9000, 1000).toShort()
+            env.decayTime = decayMs
+            env.decayHFRatio = hfRatio.toShort()
+            env.reverbLevel = scaledLevel
+            env.reflectionsLevel = scaledRefl
+            env.density = 900.toShort()
+            env.diffusion = 900.toShort()
+            env.enabled = true
+        } catch (e: Exception) {
+            Log.w(TAG, "applyEnvironmentalReverbParams failed: ${e.message}")
+        }
     }
 
     private fun ensureAuxReverbInitialized() {
@@ -277,12 +326,16 @@ object EqualizerEngine {
         _reverbPreset.value = name
         prefs?.edit()?.putString(KEY_REVERB_PRESET, name)?.apply()
         ensureAuxReverbInitialized()
+        if (environmentalReverb == null && activeAudioSessionId >= 0) {
+            ensureEnvironmentalReverbInitialized(activeAudioSessionId)
+        }
         try {
             presetReverb?.preset = code
             presetReverb?.enabled = _isEnabled.value && code != PresetReverb.PRESET_NONE
         } catch (e: Exception) {
             Log.w(TAG, "setReverbPreset failed: ${e.message}")
         }
+        applyEnvironmentalReverbParams()
         applyAuxSendLevelToPlayer()
     }
 
@@ -290,6 +343,7 @@ object EqualizerEngine {
         val clamped = percent.coerceIn(0, 100)
         _reverbLevelPercent.value = clamped
         prefs?.edit()?.putInt(KEY_REVERB_LEVEL, clamped)?.apply()
+        applyEnvironmentalReverbParams()
         applyAuxSendLevelToPlayer()
     }
 
@@ -312,6 +366,7 @@ object EqualizerEngine {
             virtualizer?.enabled = enabled
             val reverbCode = REVERB_PRESETS[_reverbPreset.value] ?: PresetReverb.PRESET_NONE
             presetReverb?.enabled = enabled && reverbCode != PresetReverb.PRESET_NONE
+            applyEnvironmentalReverbParams()
             applyAuxSendLevelToPlayer()
         } catch (ignored: Exception) {}
     }

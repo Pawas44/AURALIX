@@ -4,6 +4,8 @@ import android.webkit.CookieManager
 import com.videoguard.app.model.UserPlaylist
 import com.videoguard.app.model.VideoItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -998,6 +1000,70 @@ object YouTubeSyncEngine {
 
         android.util.Log.d("YouTubeSyncEngine", "fetchPlaylists total unique: ${result.size}")
         result
+    }
+
+    /**
+     * Fetches trending YouTube Music community playlists (with creator/view subtitle + preview tracks).
+     */
+    suspend fun fetchTrendingCommunityPlaylists(): List<UserPlaylist> = withContext(Dispatchers.IO) {
+        val rawPlaylists = mutableListOf<UserPlaylist>()
+        try {
+            val payload = JSONObject().apply {
+                put("context", buildMusicContext())
+                put("browseId", "FEmusic_explore")
+            }
+            val resp = callInnerTubeMusic("browse", payload)
+            if (resp != null) {
+                extractPlaylistsRecursively(resp, rawPlaylists)
+            }
+        } catch (_: Exception) {}
+
+        if (rawPlaylists.size < 3) {
+            try {
+                val homePayload = JSONObject().apply {
+                    put("context", buildMusicContext())
+                    put("browseId", "FEmusic_home")
+                }
+                val homeResp = callInnerTubeMusic("browse", homePayload)
+                if (homeResp != null) {
+                    extractPlaylistsRecursively(homeResp, rawPlaylists)
+                }
+            } catch (_: Exception) {}
+        }
+
+        val candidates = rawPlaylists
+            .filter {
+                it.id.isNotBlank() &&
+                it.title.isNotBlank() &&
+                !MusicContentClassifier.isExplicitNonMusicTitle(it.title) &&
+                it.id != "LM" && !it.id.startsWith("UC")
+            }
+            .distinctBy { it.id }
+            .take(5)
+
+        if (candidates.isEmpty()) return@withContext emptyList()
+
+        val populated = kotlinx.coroutines.coroutineScope {
+            candidates.map { pl ->
+                async {
+                    try {
+                        val tracks = MusicContentClassifier.filterMusicOnly(
+                            fetchPlaylistVideos(pl.id, maxVideos = 15)
+                        )
+                        if (tracks.size >= 3) {
+                            pl.copy(
+                                videos = tracks,
+                                iconType = "music_playlist",
+                                description = if (pl.description.isNotBlank()) pl.description else "YouTube Music Community • ${tracks.size} songs"
+                            )
+                        } else null
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+        populated
     }
 
     /**

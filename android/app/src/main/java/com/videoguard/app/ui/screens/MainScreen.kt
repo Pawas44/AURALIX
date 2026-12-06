@@ -585,11 +585,13 @@ fun MainScreen() {
                 }
             }
 
-            // Mini Player Bar with continuous upward drag-to-expand + Phase 1 fade
+            // Mini Player Bar with upward drag-to-expand AND downward swipe-to-dismiss/stop
             if (currentVideo != null && p < 0.95f) {
                 val miniPhase1 = (1f - (p / 0.35f)).coerceIn(0f, 1f)
                 val morphActive = appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f
                 var miniDragDeltaLast by remember { mutableFloatStateOf(0f) }
+                var miniDismissOffsetY by remember(currentVideo?.id) { mutableFloatStateOf(0f) }
+                var isDismissDragging by remember(currentVideo?.id) { mutableStateOf(false) }
 
                 Box(
                     modifier = Modifier
@@ -597,26 +599,51 @@ fun MainScreen() {
                         .pointerInput(currentVideo?.id) {
                             detectVerticalDragGestures(
                                 onDragStart = {
-                                    isDraggingPlayer = true
                                     miniDragDeltaLast = 0f
+                                    isDismissDragging = false
+                                    isDraggingPlayer = false
                                 },
                                 onVerticalDrag = { _, dragAmount: Float ->
                                     miniDragDeltaLast = dragAmount
-                                    val next = (playerExpandFraction.value - (dragAmount / maxPlayerDragPx)).coerceIn(0f, 1f)
-                                    coroutineScope.launch { playerExpandFraction.snapTo(next) }
+                                    if (!isDismissDragging && !isDraggingPlayer && playerExpandFraction.value <= 0.02f && dragAmount > 0f) {
+                                        isDismissDragging = true
+                                    }
+                                    if (isDismissDragging) {
+                                        miniDismissOffsetY = (miniDismissOffsetY + dragAmount).coerceIn(0f, 180f)
+                                    } else {
+                                        isDraggingPlayer = true
+                                        val next = (playerExpandFraction.value - (dragAmount / maxPlayerDragPx)).coerceIn(0f, 1f)
+                                        coroutineScope.launch { playerExpandFraction.snapTo(next) }
+                                    }
                                 },
                                 onDragEnd = {
-                                    val shouldExpand = miniDragDeltaLast < -8f || playerExpandFraction.value > 0.25f
-                                    snapPlayerTo(shouldExpand, if (miniDragDeltaLast < -8f) -1200f else 400f)
+                                    if (isDismissDragging) {
+                                        val shouldStop = miniDismissOffsetY > 48f || miniDragDeltaLast > 12f
+                                        miniDismissOffsetY = 0f
+                                        isDismissDragging = false
+                                        if (shouldStop) {
+                                            PlaybackController.stop()
+                                        }
+                                    } else {
+                                        val shouldExpand = miniDragDeltaLast < -8f || playerExpandFraction.value > 0.25f
+                                        snapPlayerTo(shouldExpand, if (miniDragDeltaLast < -8f) -1200f else 400f)
+                                    }
                                 },
                                 onDragCancel = {
-                                    snapPlayerTo(playerExpandFraction.value > 0.35f, 0f)
+                                    if (isDismissDragging) {
+                                        miniDismissOffsetY = 0f
+                                        isDismissDragging = false
+                                    } else {
+                                        snapPlayerTo(playerExpandFraction.value > 0.35f, 0f)
+                                    }
                                 }
                             )
                         }
                         .graphicsLayer {
-                            translationY = -p * 90f
-                            alpha = if (p <= 0.35f) 1f else (1f - ((p - 0.35f) / 0.25f)).coerceIn(0f, 1f)
+                            translationY = (-p * 90f) + miniDismissOffsetY
+                            val expandAlpha = if (p <= 0.35f) 1f else (1f - ((p - 0.35f) / 0.25f)).coerceIn(0f, 1f)
+                            val dismissAlpha = (1f - (miniDismissOffsetY / 160f)).coerceIn(0.15f, 1f)
+                            alpha = expandAlpha * dismissAlpha
                         }
                 ) {
                     MiniPlayerBar(

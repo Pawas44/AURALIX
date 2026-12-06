@@ -209,19 +209,55 @@ fun SearchScreen(
         }
     }
 
-    // Dynamic suggestions fetcher on typing
+    // Real-time YT Music-style live search + suggestions while typing
     var debounceJob by remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(searchQuery) {
-        if (searchQuery.isNotBlank() && !hasSearched) {
+    var isLiveSearching by remember { mutableStateOf(false) }
+    LaunchedEffect(searchQuery, selectedCategory) {
+        val raw = searchQuery.trim()
+        if (raw.length >= 2 && !hasSearched) {
             debounceJob?.cancel()
             debounceJob = coroutineScope.launch {
-                delay(250)
-                suggestionsList = YouTubeSearchEngine.getSuggestions(searchQuery)
+                delay(200)
+                val sugDeferred = async {
+                    try { YouTubeSearchEngine.getSuggestions(raw) } catch (_: Exception) { emptyList() }
+                }
+                delay(120)
+                isLiveSearching = true
+                val liveTarget = when (selectedCategory) {
+                    "Albums" -> if (!raw.contains("album", ignoreCase = true)) "$raw album" else raw
+                    "Mixtapes" -> if (!raw.contains("mixtape", ignoreCase = true)) "$raw mixtape" else raw
+                    "Songs" -> if (!raw.contains("song", ignoreCase = true)) "$raw song" else raw
+                    "Artists" -> if (!raw.contains("artist", ignoreCase = true)) "$raw artist" else raw
+                    else -> raw
+                }
+                val liveDeferred = async {
+                    try {
+                        if (isMusic && selectedCategory == "Videos") {
+                            YouTubeSearchEngine.searchYouTubeMusicSongs(raw, filterParams = "EgWKAQIQAWoKEAMQBBAJEAoQBQ==")
+                        } else {
+                            YouTubeSearchEngine.searchVideos(liveTarget, isMusicOnly = isMusic, page = 0)
+                        }
+                    } catch (_: Exception) { emptyList() }
+                }
+                suggestionsList = sugDeferred.await()
+                val liveRaw = liveDeferred.await()
+                if (searchQuery.trim() == raw && !hasSearched && liveRaw.isNotEmpty()) {
+                    val tunedLive = com.videoguard.app.recommendation.RecommendationEngine.tuneSearchResultsForUser(
+                        query = raw,
+                        rawResults = liveRaw,
+                        isMusicOnly = isMusic
+                    )
+                    searchResults = tunedLive
+                    seenSearchIds = tunedLive.map { it.id }.toSet()
+                }
+                isLiveSearching = false
             }
-        } else if (searchQuery.isBlank()) {
+        } else if (raw.isEmpty()) {
+            debounceJob?.cancel()
             suggestionsList = emptyList()
             searchResults = emptyList()
             hasSearched = false
+            isLiveSearching = false
         }
     }
 
@@ -393,6 +429,16 @@ fun SearchScreen(
 
         HorizontalDivider(color = Color(0xFF2E2E2E), thickness = 1.dp)
 
+        if (isLiveSearching && !isSearching) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = if (isMusic) Color.White else YouTubeRed,
+                trackColor = Color.Transparent
+            )
+        }
+
         // Loading Indicator
         if (isSearching) {
             Box(
@@ -415,7 +461,7 @@ fun SearchScreen(
                     )
                 }
             }
-        } else if (hasSearched) {
+        } else if (hasSearched || (searchQuery.trim().length >= 2 && searchResults.isNotEmpty())) {
             if (searchResults.isEmpty()) {
                 // No Results State
                 Column(
@@ -452,6 +498,37 @@ fun SearchScreen(
                         .fillMaxSize()
                         .padding(top = 8.dp)
                 ) {
+                    // Show compact live query suggestions above results while still typing
+                    if (!hasSearched && suggestionsList.isNotEmpty()) {
+                        items(suggestionsList.take(3), key = { "live_sug_$it" }) { sug ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { performSearch(sug) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Suggestion",
+                                    tint = Color(0xFF9E9E9E),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Text(
+                                    text = sug,
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        item(key = "live_sug_div") {
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
                     if (isMusic) {
                         val isVideoResult: (VideoItem) -> Boolean = { trk ->
                             trk.musicVideoType == "MUSIC_VIDEO_TYPE_OMV" ||

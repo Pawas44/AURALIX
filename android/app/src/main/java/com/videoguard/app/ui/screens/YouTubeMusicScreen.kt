@@ -761,38 +761,219 @@ fun YouTubeMusicScreen(
             }
         }
 
-        // Section 10: Trending in Your Favourite Genres
-        if (smartFeed.trendingInFavouriteGenres.isNotEmpty()) {
-            item {
-                Spacer(modifier = Modifier.height(24.dp))
-                Column(modifier = Modifier.padding(horizontal = 14.dp)) {
-                    Text(
-                        text = "TRENDING",
-                        color = Color(0xFF909090),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                    Text(
-                        text = "Trending In Your Mix",
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            items(smartFeed.trendingInFavouriteGenres.take(6), key = { "trending_${it.id}" }) { track ->
-                SmartTrackRow(
-                    track = track,
-                    onClick = { onTrackSelected(track, listOf(track)) },
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        longPressedTrack = track to smartFeed.trendingInFavouriteGenres
-                    },
-                    onMoreClick = { selectedTrackForOptions = track }
+        // Section 10: Trending community playlists (Horizontal swipeable YT Music + Spotify + Community cards)
+        val communityList = smartFeed.communityPlaylists
+        if (communityList.isNotEmpty()) {
+            item(key = "trending_community_playlists") {
+                val communityPagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { communityList.size })
+                val cardTints = listOf(
+                    Color(0xFF28181A),
+                    Color(0xFF1A202E),
+                    Color(0xFF221A2E),
+                    Color(0xFF192420)
                 )
+
+                Spacer(modifier = Modifier.height(24.dp))
+                Text(
+                    text = "Trending community playlists",
+                    color = Color.White,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 14.dp)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = communityPagerState,
+                    contentPadding = PaddingValues(start = 14.dp, end = 34.dp),
+                    pageSpacing = 12.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) { pageIndex ->
+                    val pl = communityList[pageIndex]
+                    val cardColor = cardTints[pageIndex % cardTints.size]
+                    val previewTracks = pl.videos.take(3)
+                    val collageThumbs = pl.videos.mapNotNull { t ->
+                        com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(t.thumbnailUrl, t.id)
+                            .takeIf { it.isNotBlank() }
+                    }.distinct().take(4)
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardColor)
+                            .clickable { onPlaylistClick(pl) }
+                            .padding(14.dp)
+                    ) {
+                        // Centered 2x2 Mosaic Collage Cover (like YT Music community cards)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .size(112.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF18181E))
+                        ) {
+                            if (collageThumbs.size >= 4) {
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    Row(modifier = Modifier.weight(1f)) {
+                                        AsyncImage(
+                                            model = collageThumbs[0],
+                                            contentDescription = pl.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                        AsyncImage(
+                                            model = collageThumbs[1],
+                                            contentDescription = pl.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                    Row(modifier = Modifier.weight(1f)) {
+                                        AsyncImage(
+                                            model = collageThumbs[2],
+                                            contentDescription = pl.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                        AsyncImage(
+                                            model = collageThumbs[3],
+                                            contentDescription = pl.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            } else {
+                                AsyncImage(
+                                    model = pl.coverThumbnailUrl ?: collageThumbs.firstOrNull(),
+                                    contentDescription = pl.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Playlist Title + Community Subtitle + White Circular Play Button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pl.title,
+                                    color = Color.White,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = pl.description.ifBlank { "Community Mix • ${pl.videoCount} songs" },
+                                    color = Color(0xFFBDBDC7),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .clickable {
+                                        pl.videos.firstOrNull()?.let { firstSong ->
+                                            onTrackSelected(firstSong, pl.videos)
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Play Playlist",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // 3 Preview Song Rows inside Community Card
+                        previewTracks.forEach { song ->
+                            val songArt = song.artist.ifBlank { song.channelName }
+                            val subMeta = if (song.views.isNotBlank() && !song.views.equals("Song", ignoreCase = true)) {
+                                "$songArt • ${song.views}"
+                            } else {
+                                songArt
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = { onTrackSelected(song, pl.videos) },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            longPressedTrack = song to pl.videos
+                                        }
+                                    )
+                                    .padding(vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = com.videoguard.app.data.ArtworkUrlHelper.getHighResArtworkUrl(song.thumbnailUrl, song.id),
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF1F1F24))
+                                )
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = song.title,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = subMeta,
+                                        color = Color(0xFFA8A8B3),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = { selectedTrackForOptions = song },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "Options",
+                                        tint = Color(0xFFB5B5C0),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
