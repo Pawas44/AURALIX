@@ -86,6 +86,13 @@ fun KaraokeLyricsView(
     val selectedIndices = remember { mutableStateListOf<Int>() }
     val isSelectionMode = selectedIndices.isNotEmpty()
 
+    LaunchedEffect(track.id) {
+        selectedIndices.clear()
+        try {
+            listState.scrollToItem(0)
+        } catch (_: Exception) {}
+    }
+
     // Smoothly animate the active line to the exact vertical center only when NOT selecting
     LaunchedEffect(activeIndex) {
         if (activeIndex >= 0 && lyrics?.isSynced == true && !isSelectionMode) {

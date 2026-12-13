@@ -109,7 +109,7 @@ fun MainScreen() {
     val playerExpandFraction = remember { Animatable(0f) }
     var isDraggingPlayer by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isPlayerExpanded, currentVideo?.id) {
+    LaunchedEffect(isPlayerExpanded, currentVideo != null) {
         if (currentVideo == null) {
             navController.setPlayerExpanded(false)
             playerExpandFraction.snapTo(0f)
@@ -542,14 +542,14 @@ fun MainScreen() {
                     val miniPhase1 = (1f - (p / 0.35f)).coerceIn(0f, 1f)
                     val morphActive = appMode == AppMode.YOUTUBE_MUSIC && p > 0.015f
                     var miniDragDeltaLast by remember { mutableFloatStateOf(0f) }
-                    var miniDismissOffsetY by remember(currentVideo?.id) { mutableFloatStateOf(0f) }
-                    var isDismissDragging by remember(currentVideo?.id) { mutableStateOf(false) }
+                    var miniDismissOffsetY by remember { mutableFloatStateOf(0f) }
+                    var isDismissDragging by remember { mutableStateOf(false) }
 
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .pointerInput(currentVideo?.id) {
+                            .pointerInput(currentVideo != null) {
                                 detectVerticalDragGestures(
                                     onDragStart = {
                                         miniDragDeltaLast = 0f
@@ -648,9 +648,14 @@ fun MainScreen() {
         // Phase 3: Full Screen Player Overlay (opaque at rest, translucent only while dragging down)
         if (p > 0.015f && currentVideo != null) {
             val video = currentVideo!!
-            val ambientPrimary = remember(video.id) {
+            val targetAmbientPrimary = remember(video.id, video.thumbnailUrl) {
                 com.auralix.app.ui.theme.ArtworkColorExtractor.getPaletteSync(video).primary
             }
+            val ambientPrimary by animateColorAsState(
+                targetValue = targetAmbientPrimary,
+                animationSpec = tween(durationMillis = 360),
+                label = "mainAmbientPrimary"
+            )
             val sheetBgAlpha = if (p >= 0.995f && !isDraggingPlayer) 1f else (p * p).coerceIn(0f, 1f)
             val phase3Alpha = ((p - 0.10f) / 0.50f).coerceIn(0f, 1f)
             val sheetCornerDp = ((1f - p) * 28f).coerceIn(0f, 28f).dp
@@ -759,10 +764,11 @@ fun MainScreen() {
             val cornerDp = androidx.compose.ui.util.lerp(6f, 18f, p).dp
             val morphAlpha = if (p > 0.88f) ((0.96f - p) / 0.08f).coerceIn(0f, 1f) else 1f
 
-            coil.compose.AsyncImage(
-                model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
+            com.auralix.app.ui.components.SmoothArtworkImage(
+                imageUrl = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
                 contentDescription = video.title,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                crossfadeDurationMs = 200,
                 modifier = Modifier
                     .zIndex(25f)
                     .graphicsLayer {

@@ -161,4 +161,35 @@ class MusicPlayerViewModelTest {
         vm.dismissUnavailableAlbum()
         assertNull(vm.uiState.value.unavailableAlbumTrack)
     }
+
+    @Test
+    fun loadLyricsForTrack_preservesLoadedLyricsWhenReinvokedForSameTrack() = runBlocking {
+        var fetchCalls = 0
+        val expected = LyricsResult(
+            lines = listOf(LyricLine(0L, "Steady chorus")),
+            plainLyrics = "Steady chorus",
+            isSynced = true
+        )
+        val vm = MusicPlayerViewModel(
+            ioDispatcher = Dispatchers.Unconfined,
+            scopeOverride = immediateScope,
+            fetchLyrics = { _, _, _ ->
+                fetchCalls++
+                expected
+            },
+            getOffsetFn = { 0L },
+            getRomanizeModeFn = { LyricsRomanizeMode.BOTH }
+        )
+
+        val track = sampleTrack("trackA12345")
+        vm.loadLyricsForTrack(track, durationSeconds = 180, context = null)
+        assertEquals(1, fetchCalls)
+        assertEquals(expected, vm.uiState.value.lyricsResult)
+
+        // Second invocation for same track ID (e.g., recomposition) must not clear or re-fetch
+        vm.loadLyricsForTrack(track, durationSeconds = 180, context = null)
+        assertEquals(1, fetchCalls)
+        assertEquals(expected, vm.uiState.value.lyricsResult)
+        assertFalse(vm.uiState.value.isLoadingLyrics)
+    }
 }

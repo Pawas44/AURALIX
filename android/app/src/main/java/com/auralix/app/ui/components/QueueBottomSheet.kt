@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -157,11 +158,13 @@ fun QueueBottomSheet(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Top-left circular Close ('X') button
-                Box(
+                // Top header bar: Close ('X') on the left, high-contrast 'Clear All' on the right
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onDismiss,
@@ -177,12 +180,40 @@ fun QueueBottomSheet(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    if (upcomingItems.isNotEmpty()) {
+                        Surface(
+                            onClick = { showClearConfirmDialog = true },
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0x2EE53935),
+                            border = BorderStroke(1.dp, Color(0x75FF6B6B))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "Clear All",
+                                    tint = Color(0xFFFF8A80),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Clear All",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 78.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         // PREVIOUS SECTION
@@ -399,30 +430,6 @@ fun QueueBottomSheet(
                                     }
                                 )
                             }
-                        }
-                    }
-
-                    // Floating CLEAR pill centered cleanly at the bottom
-                    if (upcomingItems.isNotEmpty()) {
-                        Surface(
-                            onClick = { showClearConfirmDialog = true },
-                            shape = RoundedCornerShape(22.dp),
-                            color = Color(0xEB272932),
-                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
-                            shadowElevation = 8.dp,
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(bottom = 22.dp)
-                        ) {
-                            Text(
-                                text = "CLEAR",
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.9.sp,
-                                modifier = Modifier.padding(horizontal = 26.dp, vertical = 10.dp)
-                            )
                         }
                     }
                 }

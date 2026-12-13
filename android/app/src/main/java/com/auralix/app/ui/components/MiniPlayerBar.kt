@@ -1,5 +1,10 @@
 package com.auralix.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -29,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.auralix.app.cast.CastManager
 import com.auralix.app.model.AppMode
 import com.auralix.app.model.VideoItem
@@ -92,10 +96,10 @@ fun MiniPlayerBar(
                     .graphicsLayer { alpha = thumbAlpha }
                     .clip(RoundedCornerShape(6.dp))
             ) {
-                AsyncImage(
-                    model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
+                SmoothArtworkImage(
+                    imageUrl = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(video.thumbnailUrl, video.id),
                     contentDescription = video.title,
-                    contentScale = ContentScale.Crop,
+                    crossfadeDurationMs = 240,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -103,52 +107,61 @@ fun MiniPlayerBar(
             Spacer(modifier = Modifier.width(12.dp))
 
             // Title & Artist
-            Column(
+            val miniSubtitle = if (isMusic && video.artist.isNotEmpty()) video.artist else video.channelName
+            AnimatedContent(
+                targetState = Triple(video.id, video.title, miniSubtitle),
+                transitionSpec = {
+                    fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(140))
+                },
+                contentKey = { it.first },
+                label = "miniPlayerMetadata",
                 modifier = Modifier
                     .weight(1f)
                     .graphicsLayer { alpha = contentAlpha }
-            ) {
-                Text(
-                    text = video.title,
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            ) { (_, titleText, subtitleText) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (isMusic && video.artist.isNotEmpty()) video.artist else video.channelName,
-                        color = Color(0xFFAAAAAA),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Normal,
+                        text = titleText,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    if (sleepTimerRemaining != null && sleepTimerRemaining!! > 0) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Bedtime,
-                                contentDescription = null,
-                                tint = Color(0xFFD1D5DB),
-                                modifier = Modifier.size(10.dp)
-                            )
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = com.auralix.app.service.PlaybackController.formatSleepTimerRemaining(sleepTimerRemaining),
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = subtitleText,
+                            color = Color(0xFFAAAAAA),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (sleepTimerRemaining != null && sleepTimerRemaining!! > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bedtime,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD1D5DB),
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = com.auralix.app.service.PlaybackController.formatSleepTimerRemaining(sleepTimerRemaining),
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }

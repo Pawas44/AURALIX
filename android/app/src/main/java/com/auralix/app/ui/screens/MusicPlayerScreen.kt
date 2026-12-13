@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Brush
@@ -142,7 +143,7 @@ fun MusicPlayerScreen(
 
     val liveQueue by com.auralix.app.service.PlaybackController.playbackQueue.collectAsState()
 
-    var extractedPalette by remember(track.id, track.thumbnailUrl) {
+    var extractedPalette by remember {
         mutableStateOf(ArtworkColorExtractor.getPaletteSync(track))
     }
 
@@ -233,17 +234,33 @@ fun MusicPlayerScreen(
         playerViewModel.retryLyricsIfDurationLoaded(track, duration, context)
     }
 
-    val activeQueue = remember(liveQueue, track.id) {
-        if (liveQueue.isNotEmpty() && liveQueue.any { it.id == track.id }) {
-            liveQueue
-        } else {
-            listOf(track)
+    var lastStableQueue by remember { mutableStateOf(listOf(track)) }
+    val activeQueue = remember(liveQueue, track) {
+        val trackNormKey = com.auralix.app.service.PlaybackController.normalizeSongKey(track.title, track.artist)
+        val matchesTrack: (VideoItem) -> Boolean = { cand ->
+            cand.id == track.id ||
+                (track.spotifyTrackId.isNotBlank() && cand.spotifyTrackId == track.spotifyTrackId) ||
+                (track.matchedYouTubeId.isNotBlank() && cand.id == track.matchedYouTubeId) ||
+                (cand.matchedYouTubeId.isNotBlank() && cand.matchedYouTubeId == track.id) ||
+                (trackNormKey.isNotBlank() &&
+                    com.auralix.app.service.PlaybackController.normalizeSongKey(cand.title, cand.artist) == trackNormKey)
         }
+        val resolved = when {
+            liveQueue.isNotEmpty() && liveQueue.any(matchesTrack) -> {
+                liveQueue.map { if (matchesTrack(it)) track else it }
+            }
+            lastStableQueue.isNotEmpty() && lastStableQueue.any(matchesTrack) -> {
+                lastStableQueue.map { if (matchesTrack(it)) track else it }
+            }
+            else -> listOf(track)
+        }
+        lastStableQueue = resolved
+        resolved
     }
     val safeActiveQueue = remember(activeQueue) {
         if (activeQueue.isNotEmpty()) activeQueue else listOf(track)
     }
-    val initialIndex = remember(track.id) {
+    val initialIndex = remember {
         val idx = safeActiveQueue.indexOfFirst { it.id == track.id }
         if (idx >= 0) idx else 0
     }
@@ -266,14 +283,21 @@ fun MusicPlayerScreen(
         }
     }
 
-    // Sync pager when track changes externally (Next/Prev buttons, playlist clicks, auto-play)
+    // Sync pager smoothly when track changes externally (Next/Prev buttons, playlist clicks, auto-play)
     LaunchedEffect(track.id, safeActiveQueue) {
         val targetIdx = safeActiveQueue.indexOfFirst { it.id == track.id }
         if (targetIdx >= 0 && targetIdx != pagerState.currentPage && targetIdx < safeActiveQueue.size) {
             userSwipedByDrag = false
             try {
-                pagerState.scrollToPage(targetIdx)
-            } catch (e: Exception) {
+                if (abs(targetIdx - pagerState.currentPage) == 1) {
+                    pagerState.animateScrollToPage(
+                        page = targetIdx,
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                    )
+                } else {
+                    pagerState.scrollToPage(targetIdx)
+                }
+            } catch (_: Exception) {
                 // Ignore transient pager scroll race
             }
         }
@@ -330,9 +354,24 @@ fun MusicPlayerScreen(
     }
 
     val safeBlend = if (blend.isNaN()) 0f else blend.coerceIn(0f, 1f)
-    val dynamicPrimary = androidx.compose.ui.graphics.lerp(fromPalette.primary, toPalette.primary, safeBlend)
-    val dynamicSecondary = androidx.compose.ui.graphics.lerp(fromPalette.secondary, toPalette.secondary, safeBlend)
-    val dynamicDeep = androidx.compose.ui.graphics.lerp(fromPalette.deep, toPalette.deep, safeBlend)
+    val rawPrimary = androidx.compose.ui.graphics.lerp(fromPalette.primary, toPalette.primary, safeBlend)
+    val rawSecondary = androidx.compose.ui.graphics.lerp(fromPalette.secondary, toPalette.secondary, safeBlend)
+    val rawDeep = androidx.compose.ui.graphics.lerp(fromPalette.deep, toPalette.deep, safeBlend)
+    val dynamicPrimary by animateColorAsState(
+        targetValue = rawPrimary,
+        animationSpec = tween(durationMillis = if (safeBlend > 0.01f) 60 else 380),
+        label = "playerAmbientPrimary"
+    )
+    val dynamicSecondary by animateColorAsState(
+        targetValue = rawSecondary,
+        animationSpec = tween(durationMillis = if (safeBlend > 0.01f) 60 else 380),
+        label = "playerAmbientSecondary"
+    )
+    val dynamicDeep by animateColorAsState(
+        targetValue = rawDeep,
+        animationSpec = tween(durationMillis = if (safeBlend > 0.01f) 60 else 380),
+        label = "playerAmbientDeep"
+    )
 
     Box(
         modifier = modifier
@@ -400,10 +439,10 @@ fun MusicPlayerScreen(
     ) {
         // Blurred Song Poster Artwork Background (Apple Music / ByTune style)
         val posterBgUrl = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id)
-        AsyncImage(
-            model = posterBgUrl,
+        com.auralix.app.ui.components.SmoothArtworkImage(
+            imageUrl = posterBgUrl,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            crossfadeDurationMs = 340,
             modifier = Modifier
                 .fillMaxSize()
                 .blur(radius = 36.dp)
@@ -781,10 +820,10 @@ fun MusicPlayerScreen(
                                 }
                         ) {
                             // 1. Song's Album Poster in background
-                            AsyncImage(
-                                model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
+                            com.auralix.app.ui.components.SmoothArtworkImage(
+                                imageUrl = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(track.thumbnailUrl, track.id),
                                 contentDescription = track.title,
-                                contentScale = ContentScale.Crop,
+                                crossfadeDurationMs = 280,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -979,6 +1018,15 @@ fun MusicPlayerScreen(
             } else {
                 HorizontalPager(
                     state = pagerState,
+                    key = { idx ->
+                        val item = safeActiveQueue.getOrNull(idx)
+                        if (item == null) {
+                            "empty_$idx"
+                        } else {
+                            val norm = com.auralix.app.service.PlaybackController.normalizeSongKey(item.title, item.artist)
+                            "${norm.ifBlank { item.id }}_$idx"
+                        }
+                    },
                     contentPadding = PaddingValues(horizontal = 38.dp),
                     pageSpacing = 16.dp,
                     modifier = Modifier.fillMaxSize()
@@ -988,7 +1036,7 @@ fun MusicPlayerScreen(
                     val pageOffset = if (rawOffset.isNaN()) 0f else rawOffset.coerceIn(0f, 1f)
                     val scale = (0.88f + (1f - 0.88f) * (1f - pageOffset)).coerceIn(0.5f, 1.5f)
                     val alpha = (0.45f + (1f - 0.45f) * (1f - pageOffset)).coerceIn(0f, 1f)
-                    val itemPalette = remember(itemTrack.id) { getTrackPalette(itemTrack) }
+                    val itemPalette = remember(itemTrack.id, itemTrack.thumbnailUrl) { getTrackPalette(itemTrack) }
                     LaunchedEffect(itemTrack.id, itemTrack.thumbnailUrl) {
                         ArtworkColorExtractor.extractPalette(context, itemTrack)
                     }
@@ -1029,10 +1077,10 @@ fun MusicPlayerScreen(
                                     .clip(RoundedCornerShape(18.dp))
                                     .background(Color(0xFF161616))
                             ) {
-                                AsyncImage(
-                                    model = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(itemTrack.thumbnailUrl, itemTrack.id),
+                                com.auralix.app.ui.components.SmoothArtworkImage(
+                                    imageUrl = com.auralix.app.data.ArtworkUrlHelper.getHighResArtworkUrl(itemTrack.thumbnailUrl, itemTrack.id),
                                     contentDescription = itemTrack.title,
-                                    contentScale = ContentScale.Crop,
+                                    crossfadeDurationMs = 260,
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1172,37 +1220,51 @@ fun MusicPlayerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = track.title,
-                    color = Color.White,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val primaryDisplay = track.artist.ifEmpty { track.channelName }
-                    val featuredList = track.featuredArtists.split(",").map { it.trim() }.filter { it.isNotBlank() }
-                    val artistSubtitle = if (featuredList.isNotEmpty()) {
-                        "$primaryDisplay • feat. ${featuredList.joinToString(", ")}"
-                    } else {
-                        primaryDisplay
-                    }
+            val primaryDisplay = track.artist.ifEmpty { track.channelName }
+            val featuredList = track.featuredArtists.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val artistSubtitle = if (featuredList.isNotEmpty()) {
+                "$primaryDisplay • feat. ${featuredList.joinToString(", ")}"
+            } else {
+                primaryDisplay
+            }
+            AnimatedContent(
+                targetState = Triple(track.id, track.title, artistSubtitle),
+                transitionSpec = {
+                    (fadeIn(animationSpec = tween(220)) +
+                        slideInVertically(animationSpec = tween(220)) { it / 6 }) togetherWith
+                        fadeOut(animationSpec = tween(140))
+                },
+                contentKey = { it.first },
+                label = "playerTrackMetadata",
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds()
+            ) { (_, titleText, subtitleText) ->
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = artistSubtitle,
-                        color = Color(0xFFAAAAAA),
-                        fontSize = 14.sp,
+                        text = titleText,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .clickable {
-                                val chVideo = if (track.channelName.isNotBlank()) track else track.copy(channelName = track.artist)
-                                onChannelClick?.invoke(chVideo)
-                            }
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = subtitleText,
+                            color = Color(0xFFAAAAAA),
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .clickable {
+                                    val chVideo = if (track.channelName.isNotBlank()) track else track.copy(channelName = track.artist)
+                                    onChannelClick?.invoke(chVideo)
+                                }
+                        )
+                    }
                 }
             }
 

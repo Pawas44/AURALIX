@@ -120,6 +120,10 @@ class MusicPlayerViewModel(
         durationSeconds: Int,
         context: Context?
     ) {
+        val currentState = _uiState.value
+        if (currentState.lyricsTrackId == track.id && (currentState.isLoadingLyrics || currentState.lyricsResult != null)) {
+            return
+        }
         lyricsJob?.cancel()
         val offset = try {
             getOffsetFn(track.id)

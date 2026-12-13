@@ -281,6 +281,9 @@ object PlaybackController {
         val isDownloaded = isOffline || UserDataRepository.isDownloaded(track.id) || hasGhost
 
         val initialDurationSec = PlaybackSessionManager.parseDurationSeconds(track.duration)
+        queueManager.markTrackPlayed(track.id)
+        queueManager.applyQueueForTrack(track, queue, preserveQueueMode)
+        sessionManager.setShuffleEnabled(queueManager.isShuffled.value)
         sessionManager.onTrackStarted(track, initialDurationSec)
         lastServiceSyncTimeMs = System.currentTimeMillis()
         lastServiceSyncedPositionSec = 0f
@@ -332,10 +335,6 @@ object PlaybackController {
             requestAudioFocus()
         }
 
-        queueManager.markTrackPlayed(track.id)
-        queueManager.applyQueueForTrack(track, queue, preserveQueueMode)
-        sessionManager.setShuffleEnabled(queueManager.isShuffled.value)
-
         startOrUpdateService()
 
         CoroutineScope(Dispatchers.Default).launch {
@@ -383,11 +382,14 @@ object PlaybackController {
                 thumbnailUrl = finalThumb,
                 matchedYouTubeId = cachedId
             )
+            queueManager.replaceTrack(track.id, targetTrack)
             val updatedQueue = if (queue.isNotEmpty()) queue.map { if (it.id == track.id) targetTrack else it } else emptyList()
             playTrack(targetTrack, updatedQueue, preserveQueueMode)
             return
         }
 
+        queueManager.applyQueueForTrack(track, queue, preserveQueueMode)
+        sessionManager.setShuffleEnabled(queueManager.isShuffled.value)
         sessionManager.setPendingTrack(track)
         CoroutineScope(Dispatchers.IO).launch {
             val durSec = YouTubeMatchScorer.parseDurationSec(track.duration)
