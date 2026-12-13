@@ -2,6 +2,8 @@ package com.auralix.app.data.lyrics
 
 import android.content.Context
 import com.auralix.app.domain.lyrics.LyricsMatchScorer
+import com.auralix.app.domain.lyrics.LyricsProviderManager
+import com.auralix.app.domain.lyrics.LyricsQuery
 import com.auralix.app.domain.lyrics.LyricsResult
 import com.auralix.app.domain.lyrics.LyricsRomanizeMode
 import com.auralix.app.domain.lyrics.LyricsSearchResultItem
@@ -12,6 +14,7 @@ import com.auralix.app.domain.repository.LyricsRepository
 import com.auralix.app.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Default implementation of [LyricsRepository] coordinating local cache,
@@ -26,7 +29,11 @@ object LyricsRepositoryImpl : LyricsRepository {
     }
 
     private var appContext: Context? = null
-    private val memoryCache = mutableMapOf<String, LyricsResult?>()
+    private val memoryCache = ConcurrentHashMap<String, LyricsResult>()
+    private val negativeCache = ConcurrentHashMap.newKeySet<String>()
+    private val providerManager = LyricsProviderManager(
+        providers = listOf(LRCLIBProvider, YouTubeMusicLyricsProvider)
+    )
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -72,8 +79,11 @@ object LyricsRepositoryImpl : LyricsRepository {
         val primaryArtist = meta.primaryArtist
         val cacheKey = buildCacheKey(cleanTitle, primaryArtist, videoId)
 
-        if (memoryCache.containsKey(cacheKey) && memoryCache[cacheKey] != null) {
-            return@withContext memoryCache[cacheKey]
+        memoryCache[cacheKey]?.let { cached ->
+            return@withContext cached
+        }
+        if (cacheKey in negativeCache) {
+            return@withContext null
         }
 
         if (effectiveContext != null && videoId.isNotBlank()) {
@@ -84,17 +94,6 @@ object LyricsRepositoryImpl : LyricsRepository {
             }
         }
 
-        val cacheAndReturn: (LyricsResult) -> LyricsResult = { res ->
-            memoryCache[cacheKey] = res
-            if (effectiveContext != null && videoId.isNotBlank()) {
-                LyricsLocalDataSource.saveLyricsToDisk(effectiveContext, videoId, res)
-            }
-            res
-        }
-
-        var bestCandidate: LyricsResult? = null
-        var bestCandidateScore = -1
-
         val channelCandidates = if (channelName.isNotBlank() && !SongMetadataExtractor.isLabelOrChannel(channelName)) {
             SongMetadataExtractor.splitArtists(channelName)
         } else emptyList()
@@ -102,97 +101,29 @@ object LyricsRepositoryImpl : LyricsRepository {
         val allArtistsToTry = (listOfNotNull(primaryArtist.takeIf { it.isNotBlank() }) +
             meta.featuredArtists + channelCandidates).distinct()
 
-        val considerCandidate: (LyricsResult?) -> Boolean = { cand ->
-            if (cand != null) {
-                if (cand.confidenceScore > bestCandidateScore ||
-                    (cand.confidenceScore == bestCandidateScore && cand.isSynced && bestCandidate?.isSynced != true)
-                ) {
-                    bestCandidate = cand
-                    bestCandidateScore = cand.confidenceScore
-                }
-                cand.isSynced && cand.confidenceScore >= LyricsMatchScorer.HIGH_CONFIDENCE_THRESHOLD
-            } else false
-        }
-
-        for (art in allArtistsToTry) {
-            val direct = LrcLibRemoteDataSource.tryGetLrc(
-                title = cleanTitle,
-                artist = art,
-                duration = durationSeconds,
-                additionalExpectedArtists = allArtistsToTry,
-                expectedVersion = meta.version
-            )
-            if (considerCandidate(direct)) {
-                return@withContext cacheAndReturn(direct!!)
-            }
-
-            val structuredSearch = LrcLibRemoteDataSource.trySearchLrcStructured(
-                cleanTitle = cleanTitle,
-                artist = art,
-                actualDuration = durationSeconds,
-                additionalExpectedArtists = allArtistsToTry,
-                expectedVersion = meta.version
-            )
-            if (considerCandidate(structuredSearch)) {
-                return@withContext cacheAndReturn(structuredSearch!!)
-            }
-        }
-
         val normalizedQueryTitle = SongTitleNormalizer.normalizeForSearch(cleanTitle).ifBlank { cleanTitle }
-        for (art in allArtistsToTry) {
-            val q = "$normalizedQueryTitle $art".trim()
-            val searched = LrcLibRemoteDataSource.trySearchLrcQuery(
-                query = q,
-                expectedTitle = cleanTitle,
-                expectedArtist = art,
-                actualDuration = durationSeconds,
-                additionalExpectedArtists = allArtistsToTry,
-                expectedVersion = meta.version
-            )
-            if (considerCandidate(searched)) {
-                return@withContext cacheAndReturn(searched!!)
-            }
-        }
-
-        if (bestCandidate != null && bestCandidateScore >= LyricsMatchScorer.HIGH_CONFIDENCE_THRESHOLD - 4) {
-            val winner = bestCandidate!!
-            return@withContext if (!winner.isSynced && winner.plainLyrics.isNotBlank()) {
-                val durationSynced = LyricsSyncEngine.calculateEstimatedSync(winner.plainLyrics, durationSeconds)
-                cacheAndReturn(durationSynced.copy(confidenceScore = winner.confidenceScore, source = "LRCLIB (Estimated)"))
-            } else {
-                cacheAndReturn(winner)
-            }
-        }
-
-        if (videoId.isNotBlank()) {
-            val ytmLyrics = LrcLibRemoteDataSource.fetchYouTubeMusicOfficialLyrics(videoId, durationSeconds)
-            if (ytmLyrics != null) {
-                return@withContext cacheAndReturn(ytmLyrics)
-            }
-        }
-
-        val searchTitleOnly = LrcLibRemoteDataSource.trySearchLrcQuery(
-            query = normalizedQueryTitle,
-            expectedTitle = cleanTitle,
-            expectedArtist = primaryArtist,
-            actualDuration = durationSeconds,
-            additionalExpectedArtists = allArtistsToTry,
+        val query = LyricsQuery(
+            cleanTitle = cleanTitle,
+            primaryArtist = primaryArtist,
+            allArtistsToTry = allArtistsToTry,
+            normalizedQueryTitle = normalizedQueryTitle,
+            durationSeconds = durationSeconds,
+            videoId = videoId,
             expectedVersion = meta.version
         )
-        considerCandidate(searchTitleOnly)
 
-        if (bestCandidate != null && bestCandidateScore >= LyricsMatchScorer.MINIMUM_CONFIDENCE_THRESHOLD) {
-            val winner = bestCandidate!!
-            return@withContext if (!winner.isSynced && winner.plainLyrics.isNotBlank()) {
-                val durationSynced = LyricsSyncEngine.calculateEstimatedSync(winner.plainLyrics, durationSeconds)
-                cacheAndReturn(durationSynced.copy(confidenceScore = winner.confidenceScore, source = "LRCLIB (Estimated)"))
-            } else {
-                cacheAndReturn(winner)
+        val resolved = providerManager.resolveLyrics(query)
+        if (resolved != null) {
+            memoryCache[cacheKey] = resolved
+            negativeCache.remove(cacheKey)
+            if (effectiveContext != null && videoId.isNotBlank()) {
+                LyricsLocalDataSource.saveLyricsToDisk(effectiveContext, videoId, resolved)
             }
+            return@withContext resolved
         }
 
         if (durationSeconds > 10) {
-            memoryCache[cacheKey] = null
+            negativeCache.add(cacheKey)
         }
         return@withContext null
     }
@@ -218,6 +149,7 @@ object LyricsRepositoryImpl : LyricsRepository {
     override fun saveCustomLyrics(videoId: String, result: LyricsResult) {
         val ctx = appContext ?: return
         memoryCache.clear()
+        negativeCache.clear()
         LyricsLocalDataSource.saveLyricsToDisk(ctx, videoId, result, isUserSelected = true)
     }
 
@@ -237,6 +169,7 @@ object LyricsRepositoryImpl : LyricsRepository {
             durationSynced.copy(confidenceScore = 100, source = "Custom (Plain)")
         }
         memoryCache.clear()
+        negativeCache.clear()
         LyricsLocalDataSource.saveLyricsToDisk(context, videoId, result, isUserSelected = true)
         return result
     }

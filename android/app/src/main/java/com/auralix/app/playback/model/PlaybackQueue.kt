@@ -7,6 +7,9 @@ import com.auralix.app.model.VideoItem
  */
 data class PlaybackQueue(
     val items: List<VideoItem> = emptyList(),
+    val manualQueue: List<VideoItem> = emptyList(),
+    val autoQueue: List<VideoItem> = emptyList(),
+    val playNextCount: Int = 0,
     val unShuffledItems: List<VideoItem> = emptyList(),
     val isShuffled: Boolean = false,
     val isPersonalizedRadioMode: Boolean = false,

@@ -475,7 +475,7 @@ object RecommendationEngine {
                 )
             )
 
-            // 14. TRENDING COMMUNITY PLAYLISTS (YT Music Community + Spotify + Curated Mixes)
+            // 14. TRENDING COMMUNITY PLAYLISTS (YT Music Community + Spotify + Audio-Verified Curated Mixes)
             val fetchedYtCommunity = try {
                 YouTubeSyncEngine.fetchTrendingCommunityPlaylists()
             } catch (_: Exception) {
@@ -483,42 +483,59 @@ object RecommendationEngine {
             }
             val spotifyCommunity = if (isSpotifyConnected) {
                 userPlaylists.filter {
-                    (it.id.startsWith("spotify_") || it.iconType == "spotify") && it.videos.size >= 3
+                    (it.id.startsWith("spotify_") || it.iconType == "spotify") && it.videos.isNotEmpty()
                 }.map { pl ->
+                    val audioTracks = MusicContentClassifier.filterPlayableAudioTracksOnly(pl.videos)
                     pl.copy(
-                        description = if (pl.description.isNotBlank()) pl.description else "Spotify • ${pl.videoCount} songs",
-                        videos = MusicContentClassifier.filterMusicOnly(pl.videos)
+                        description = if (pl.description.isNotBlank()) pl.description else "Spotify • ${audioTracks.size} songs",
+                        videos = audioTracks
                     )
-                }.filter { it.videos.size >= 3 }
+                }.filter { it.videos.size >= 2 }
             } else emptyList()
+
+            val fallbackPoolAudio = MusicContentClassifier.filterPlayableAudioTracksOnly(
+                (syncFeed.trendingCharts + cleanMadeForYou + popularSources + VideoRepository.getMusicTracks()).distinctBy { it.id }
+            )
+            val curatedTrendingTracks = MusicContentClassifier.filterPlayableAudioTracksOnly(
+                (syncFeed.trendingCharts + cleanMadeForYou + fallbackPoolAudio).distinctBy { it.id }
+            ).take(20)
+            val curatedViralTracks = MusicContentClassifier.filterPlayableAudioTracksOnly(
+                (popularSources + discoverWeeklyTracks + fallbackPoolAudio).distinctBy { it.id }
+            ).take(20)
+            val curatedChillTracks = MusicContentClassifier.filterPlayableAudioTracksOnly(
+                (hiddenGems + recentlyDiscovered + fallbackPoolAudio.reversed()).distinctBy { it.id }
+            ).take(20)
 
             val curatedFallbackCommunity = listOf(
                 com.auralix.app.model.UserPlaylist(
                     id = "community_trending_global",
                     title = "Trending Community Hits",
-                    description = "YouTube & Community • ${cleanMadeForYou.size.coerceAtLeast(15)} songs",
-                    videos = (syncFeed.trendingCharts + cleanMadeForYou + VideoRepository.getMusicTracks()).distinctBy { it.id }.take(20),
+                    description = "YouTube & Community • ${curatedTrendingTracks.size} songs",
+                    videos = curatedTrendingTracks,
                     iconType = "music_playlist"
                 ),
                 com.auralix.app.model.UserPlaylist(
                     id = "community_viral_mix",
                     title = "Viral & Most Played",
-                    description = "AURALIX Community • ${popularSources.distinctBy { it.id }.size.coerceAtLeast(15)} songs",
-                    videos = (popularSources + discoverWeeklyTracks + VideoRepository.getMusicTracks()).distinctBy { it.id }.take(20),
+                    description = "AURALIX Community • ${curatedViralTracks.size} songs",
+                    videos = curatedViralTracks,
                     iconType = "music_playlist"
                 ),
                 com.auralix.app.model.UserPlaylist(
                     id = "community_late_night",
                     title = "Late Night Chill Mix",
-                    description = "Community Pick • ${hiddenGems.size.coerceAtLeast(12)} songs",
-                    videos = (hiddenGems + recentlyDiscovered + VideoRepository.getMusicTracks().reversed()).distinctBy { it.id }.take(20),
+                    description = "Community Pick • ${curatedChillTracks.size} songs",
+                    videos = curatedChillTracks,
                     iconType = "music_playlist"
                 )
-            ).filter { it.videos.size >= 3 }
+            ).filter { it.videos.size >= 2 }
 
             val combinedCommunity = (fetchedYtCommunity + spotifyCommunity + curatedFallbackCommunity)
                 .distinctBy { it.id }
-                .filter { it.videos.size >= 3 }
+                .map { pl ->
+                    pl.copy(videos = MusicContentClassifier.filterPlayableAudioTracksOnly(pl.videos))
+                }
+                .filter { it.videos.size >= 2 }
                 .take(6)
 
             val finalFeed = SmartHomeFeed(

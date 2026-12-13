@@ -1,9 +1,16 @@
 package com.auralix.app.domain
 
+import com.auralix.app.domain.lyrics.LyricLine
 import com.auralix.app.domain.lyrics.LyricsMatchScorer
+import com.auralix.app.domain.lyrics.LyricsProvider
+import com.auralix.app.domain.lyrics.LyricsProviderManager
+import com.auralix.app.domain.lyrics.LyricsQuery
+import com.auralix.app.domain.lyrics.LyricsResult
 import com.auralix.app.domain.lyrics.LyricsSyncEngine
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -74,5 +81,59 @@ class LyricsDomainTest {
             actualDurationSeconds = 244
         )
         assertFalse(wrongDuration.isAcceptable)
+    }
+
+    @Test
+    fun lyricsProviderManager_prefersSyncedOverPlainAndRejectsLowConfidence() = runBlocking {
+        LyricsSyncEngine.romanizerProvider = { "" }
+        val plainProvider = object : LyricsProvider {
+            override val id = "plain"
+            override val displayName = "PlainTest"
+            override val priority = 1
+            override suspend fun fetchLyrics(query: LyricsQuery) = LyricsResult(
+                lines = emptyList(),
+                plainLyrics = "Line one\nLine two",
+                isSynced = false,
+                confidenceScore = 88,
+                source = "PlainTest"
+            )
+        }
+        val syncedProvider = object : LyricsProvider {
+            override val id = "synced"
+            override val displayName = "SyncedTest"
+            override val priority = 2
+            override suspend fun fetchLyrics(query: LyricsQuery) = LyricsResult(
+                lines = listOf(LyricLine(1000L, "Line one")),
+                plainLyrics = "Line one\nLine two",
+                isSynced = true,
+                isEstimated = false,
+                confidenceScore = 92,
+                source = "LRCLIB (Synced)"
+            )
+        }
+        val badMatchProvider = object : LyricsProvider {
+            override val id = "bad"
+            override val displayName = "BadTest"
+            override val priority = 1
+            override suspend fun fetchLyrics(query: LyricsQuery) = LyricsResult(
+                lines = listOf(LyricLine(1000L, "Wrong Song")),
+                plainLyrics = "Wrong Song",
+                isSynced = true,
+                confidenceScore = 40,
+                source = "Bad"
+            )
+        }
+
+        val query = LyricsQuery("Midnight City", "M83", listOf("M83"), "midnight city", 240, "abcdefghijk")
+        val resolvedSynced = LyricsProviderManager(listOf(plainProvider, syncedProvider)).resolveLyrics(query)
+        assertEquals("LRCLIB (Synced)", resolvedSynced?.source)
+        assertTrue(resolvedSynced?.isSynced == true)
+
+        val resolvedEstimated = LyricsProviderManager(listOf(plainProvider)).resolveLyrics(query)
+        assertTrue(resolvedEstimated?.isSynced == true)
+        assertTrue(resolvedEstimated?.isEstimated == true)
+
+        val rejected = LyricsProviderManager(listOf(badMatchProvider)).resolveLyrics(query)
+        assertNull(rejected)
     }
 }

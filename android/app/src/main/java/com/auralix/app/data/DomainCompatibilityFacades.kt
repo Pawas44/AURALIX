@@ -80,6 +80,12 @@ object MusicContentClassifier {
     fun filterMusicOnly(items: List<VideoItem>): List<VideoItem> =
         com.auralix.app.domain.music.MusicContentClassifier.filterMusicOnly(items)
 
+    fun isPlayableAudioTrack(item: VideoItem): Boolean =
+        com.auralix.app.domain.music.MusicContentClassifier.isPlayableAudioTrack(item)
+
+    fun filterPlayableAudioTracksOnly(items: List<VideoItem>): List<VideoItem> =
+        com.auralix.app.domain.music.MusicContentClassifier.filterPlayableAudioTracksOnly(items)
+
     fun isMusicPlaylist(playlist: UserPlaylist): Boolean =
         com.auralix.app.domain.music.MusicContentClassifier.isMusicPlaylist(playlist)
 

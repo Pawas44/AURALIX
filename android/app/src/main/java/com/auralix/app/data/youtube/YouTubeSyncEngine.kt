@@ -1054,14 +1054,14 @@ object YouTubeSyncEngine {
             candidates.map { pl ->
                 async {
                     try {
-                        val tracks = MusicContentClassifier.filterMusicOnly(
-                            fetchPlaylistVideos(pl.id, maxVideos = 15)
-                        )
-                        if (tracks.size >= 3) {
+                        val rawTracks = fetchPlaylistVideos(pl.id, maxVideos = 25)
+                        val audioTracks = MusicContentClassifier.filterPlayableAudioTracksOnly(rawTracks)
+                            .distinctBy { it.id }
+                        if (audioTracks.size >= 2) {
                             pl.copy(
-                                videos = tracks,
+                                videos = audioTracks,
                                 iconType = "music_playlist",
-                                description = if (pl.description.isNotBlank()) pl.description else "YouTube Music Community • ${tracks.size} songs"
+                                description = if (pl.description.isNotBlank()) pl.description else "YouTube Music Community • ${audioTracks.size} songs"
                             )
                         } else null
                     } catch (_: Exception) {

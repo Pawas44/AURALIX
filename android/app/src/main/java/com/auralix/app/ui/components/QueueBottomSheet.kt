@@ -70,6 +70,7 @@ fun QueueBottomSheet(
     onDismiss: () -> Unit
 ) {
     val liveQueue by PlaybackController.playbackQueue.collectAsState()
+    val liveManualQueue by PlaybackController.manualQueue.collectAsState()
     val playlists by UserDataRepository.playlists.collectAsState()
     val streamingQuality by AppSettingsRepository.streamingQuality.collectAsState()
 
@@ -85,6 +86,12 @@ fun QueueBottomSheet(
     val nowPlayingItem = queue.getOrNull(currentIdx) ?: currentTrack
     val upcomingItems = remember(queue, currentIdx) {
         if (currentIdx + 1 < queue.size) queue.subList(currentIdx + 1, queue.size) else emptyList()
+    }
+    val manualIdSet = remember(liveManualQueue) {
+        liveManualQueue.map { it.id }.toSet()
+    }
+    val firstAutoUpcomingIndex = remember(upcomingItems, manualIdSet) {
+        upcomingItems.indexOfFirst { it.id !in manualIdSet }.let { if (it < 0) upcomingItems.size else it }
     }
 
     val qualityBadgeText = remember(streamingQuality) {
@@ -217,11 +224,11 @@ fun QueueBottomSheet(
                             }
                         }
 
-                        // QUEUE SECTION HEADER
+                        // PLAYING NOW SECTION HEADER
                         item(key = "header_queue") {
                             Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
                                 Text(
-                                    text = "Queue",
+                                    text = "Playing Now",
                                     color = Color.White,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold
@@ -307,6 +314,41 @@ fun QueueBottomSheet(
                                 val maxUpcomingIdx = queue.lastIndex
                                 val isLiked = remember(playlists, song.id) {
                                     UserDataRepository.isLiked(song.id, song.title, song.artist)
+                                }
+
+                                if (upcomingPos == 0 && firstAutoUpcomingIndex > 0) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Added to Queue",
+                                            color = Color(0xFFE2E8F0),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Clear",
+                                            color = Color(0xFF22D3EE),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { PlaybackController.clearManualQueue() }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else if (upcomingPos == firstAutoUpcomingIndex) {
+                                    Text(
+                                        text = if (firstAutoUpcomingIndex > 0) "Recommended for You" else "Up Next",
+                                        color = Color(0xFFA3A7B3),
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp)
+                                    )
                                 }
 
                                 AmazonQueueTrackRow(

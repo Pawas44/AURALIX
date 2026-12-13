@@ -218,6 +218,72 @@ object MusicContentClassifier {
         return items.filter { isMusicContent(it) }
     }
 
+    private val VIDEO_ONLY_FRAMING_PATTERN = Regex(
+        """(?i)(\bofficial\s+(?:music\s+)?video\b|\bmusic\s+video\b|\bfull\s+video\b|\b(?:hd|4k)\s+video\b|\blyric(?:al)?\s+video\b|\bvideo\s+song\b|\byoutube\s+shorts?\b|#shorts\b|\bteaser\b|\btrailer\b|\bbehind\s+the\s+scenes\b|\bmashup\s+video\b|\blive\s+(?:performance|concert)\b|\bfull\s+jukebox\b|\baudio\s+jukebox\b)"""
+    )
+
+    /**
+     * Strict validation for Community Trending Playlists and audio-only surfaces:
+     * keeps legitimate audio tracks (ATV, Spotify, Topic, Official Audio, standard tracks —
+     * including genuine song titles containing "video" like "Video Games") while rejecting
+     * Official Music Videos (OMV), UGC video uploads, Shorts, trailers, and visual-only content.
+     */
+    fun isPlayableAudioTrack(item: VideoItem): Boolean {
+        if (!isMusicContent(item)) return false
+
+        val mvType = item.musicVideoType.uppercase(Locale.ROOT)
+        val hasAtvType = mvType == "MUSIC_VIDEO_TYPE_ATV"
+        val hasSpotify = item.spotifyTrackId.isNotBlank() || item.id.startsWith("spotify_")
+        val isPlayableId = hasSpotify || item.id.length == 11 || item.matchedYouTubeId.length == 11
+        if (!isPlayableId) return false
+
+        // Explicit music video / user-generated video types
+        if (mvType == "MUSIC_VIDEO_TYPE_OMV" || mvType == "MUSIC_VIDEO_TYPE_UGC") return false
+
+        // YouTube Music explicitly tags visual items with views = "Video" vs audio with views = "Song"
+        if (item.views.equals("Video", ignoreCase = true) && !hasAtvType && !hasSpotify) {
+            return false
+        }
+
+        val durSec = parseDurationSeconds(item.duration)
+        if (durSec in 1..45 && !hasAtvType && !hasSpotify) return false
+        if (durSec > 900) return false
+
+        val title = item.title.trim()
+        val channel = item.channelName.trim()
+        val hasAudioFraming = title.contains("official audio", ignoreCase = true) ||
+            title.contains("provided to youtube", ignoreCase = true) ||
+            MusicSourceClassifier.isTopicChannel(channel) ||
+            item.views.equals("Song", ignoreCase = true)
+
+        if (!hasAtvType && !hasSpotify && !hasAudioFraming && VIDEO_ONLY_FRAMING_PATTERN.containsMatchIn(title)) {
+            return false
+        }
+
+        // Also reject explicit "Video" OMV framing even if channel is a Topic/label upload that somehow carries OMV wording
+        if (!hasAtvType && !hasSpotify && item.isrc.isBlank() &&
+            Regex("""(?i)\b(?:official\s+music\s+video|official\s+video|full\s+video\s+song|video\s+song)\b""").containsMatchIn(title) &&
+            !title.contains("audio", ignoreCase = true)
+        ) {
+            return false
+        }
+
+        return hasAtvType ||
+            hasSpotify ||
+            item.isrc.isNotBlank() ||
+            item.albumId.isNotBlank() ||
+            hasAudioFraming ||
+            item.isMusicTrack
+    }
+
+    /**
+     * Filters playlist tracks to playable audio tracks only (never pads with videos).
+     */
+    fun filterPlayableAudioTracksOnly(items: List<VideoItem>): List<VideoItem> {
+        if (items.isEmpty()) return emptyList()
+        return items.filter { isPlayableAudioTrack(it) }
+    }
+
     /**
      * Determines whether a playlist belongs in Music Mode Library & recommendations
      * (excluding Watch Later, coding/lecture/exam YouTube playlists, etc.).

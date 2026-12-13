@@ -67,6 +67,8 @@ object PlaybackController {
     val isPlaying: StateFlow<Boolean> = sessionManager.isPlaying
     val isBackgroundPlayEnabled: StateFlow<Boolean> = sessionManager.isBackgroundPlayEnabled
     val playbackQueue: StateFlow<List<VideoItem>> = queueManager.items
+    val manualQueue: StateFlow<List<VideoItem>> = queueManager.manualQueue
+    val autoQueue: StateFlow<List<VideoItem>> = queueManager.autoQueue
     val currentTimeSeconds: StateFlow<Float> = sessionManager.currentTimeSeconds
     val durationSeconds: StateFlow<Float> = sessionManager.durationSeconds
     val playbackSpeed: StateFlow<Float> = sessionManager.playbackSpeed
@@ -353,7 +355,7 @@ object PlaybackController {
         }
 
         replenishQueueIfNeeded(track)
-        prefetchUpcomingSpotifyTracks(track, queue)
+        prefetchUpcomingSpotifyTracks(track, queue.ifEmpty { queueManager.currentItems() })
     }
 
     private fun resolveAndPlaySpotifyTrack(
@@ -423,6 +425,7 @@ object PlaybackController {
                     UserDataRepository.updateTrackInPlaylists(track.id, targetTrack)
                 } catch (_: Exception) {}
                 withContext(Dispatchers.Main) {
+                    queueManager.replaceTrack(track.id, targetTrack)
                     val updatedQueue = if (queue.isNotEmpty()) queue.map { if (it.id == track.id) targetTrack else it } else emptyList()
                     playTrack(targetTrack, updatedQueue, preserveQueueMode)
                 }
@@ -504,6 +507,10 @@ object PlaybackController {
 
     fun clearUpcomingQueue() {
         queueManager.clearUpcomingQueue(sessionManager.currentTrack.value)
+    }
+
+    fun clearManualQueue() {
+        queueManager.clearManualQueue(sessionManager.currentTrack.value)
     }
 
     fun playNext(track: VideoItem) {
@@ -641,23 +648,14 @@ object PlaybackController {
 
         if (candidate != null) {
             playTrack(candidate, emptyList())
-            val updatedQueue = queueManager.currentItems()
-            val nextIdx = updatedQueue.indexOfFirst { it.id == candidate.id }
-            if (nextIdx == updatedQueue.lastIndex &&
-                sessionManager.isAutoplayEnabled.value &&
-                !queueManager.currentState().isQueueClearedByUser
-            ) {
-                replenishQueueIfNeeded(candidate)
-            }
         } else if (sessionManager.isAutoplayEnabled.value && !queueManager.currentState().isQueueClearedByUser) {
             autoPlayManager.triggerReplenishment(current, playerEngine.isOfflineModeActive) { updatedQueue ->
                 if (queueManager.currentState().isQueueClearedByUser) return@triggerReplenishment
-                val newIdx = updatedQueue.indexOfFirst { it.id == current.id }
-                if (newIdx in 0 until updatedQueue.lastIndex) {
-                    playTrack(updatedQueue[newIdx + 1], emptyList())
-                } else if (updatedQueue.isNotEmpty()) {
-                    val fallbackTrack = updatedQueue.firstOrNull { it.id != current.id } ?: updatedQueue.first()
-                    playTrack(fallbackTrack, emptyList())
+                val nextUp = queueManager.nextTrackCandidate(current, updatedQueue)
+                    ?: updatedQueue.dropWhile { it.id != current.id }.drop(1).firstOrNull()
+                    ?: updatedQueue.firstOrNull { it.id != current.id }
+                if (nextUp != null) {
+                    playTrack(nextUp, emptyList())
                 }
             }
         } else {

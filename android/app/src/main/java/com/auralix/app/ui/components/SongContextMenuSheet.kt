@@ -48,6 +48,7 @@ fun SongContextMenuSheet(
     contextQueue: List<VideoItem> = emptyList(),
     onPlay: ((VideoItem, List<VideoItem>) -> Unit)? = null,
     onAlbumClick: ((UserPlaylist) -> Unit)? = null,
+    onArtistClick: ((VideoItem) -> Unit)? = null,
     onAddToPlaylist: ((VideoItem) -> Unit)? = null,
     onRemoveFromQueue: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -257,6 +258,23 @@ fun SongContextMenuSheet(
                         } else {
                             unavailableAlbumTrack = track
                         }
+                    }
+                }
+            )
+
+            ContextActionRow(
+                icon = Icons.Default.Person,
+                tint = Color(0xFF38BDF8),
+                title = "View Artist",
+                subtitle = artistName.ifBlank { "Explore artist tracks" },
+                onClick = {
+                    if (onArtistClick != null) {
+                        onDismiss()
+                        onArtistClick(track)
+                    } else {
+                        PlaybackController.playSimilarMusic(track)
+                        Toast.makeText(context, "Playing tracks from $artistName", Toast.LENGTH_SHORT).show()
+                        onDismiss()
                     }
                 }
             )

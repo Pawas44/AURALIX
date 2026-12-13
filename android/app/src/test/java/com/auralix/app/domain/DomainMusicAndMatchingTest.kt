@@ -2,6 +2,7 @@ package com.auralix.app.domain
 
 import com.auralix.app.domain.matching.YouTubeMatchScorer
 import com.auralix.app.domain.music.ChannelSourceType
+import com.auralix.app.domain.music.MusicContentClassifier
 import com.auralix.app.domain.music.MusicSourceClassifier
 import com.auralix.app.domain.music.SongMetadataExtractor
 import com.auralix.app.domain.music.SongTitleNormalizer
@@ -88,5 +89,53 @@ class DomainMusicAndMatchingTest {
         assertEquals(1, ranked.size)
         assertEquals("abcdefghijk", ranked.first().candidate.id)
         assertTrue(ranked.first().isAcceptable)
+    }
+
+    @Test
+    fun musicContentClassifier_communityFilterRejectsVideosButKeepsStudioTracksNamedVideo() {
+        val officialAudioWithWordVideo = VideoItem(
+            id = "abcdefghijk",
+            title = "Video Games",
+            channelName = "Lana Del Rey - Topic",
+            channelAvatarUrl = "",
+            thumbnailUrl = "",
+            views = "Song",
+            uploadTime = "",
+            duration = "4:42",
+            isMusicTrack = true,
+            artist = "Lana Del Rey",
+            musicVideoType = "MUSIC_VIDEO_TYPE_ATV"
+        )
+        val officialMusicVideo = VideoItem(
+            id = "12345678901",
+            title = "Blinding Lights (Official Music Video)",
+            channelName = "TheWeekndVEVO",
+            channelAvatarUrl = "",
+            thumbnailUrl = "",
+            views = "Video",
+            uploadTime = "",
+            duration = "4:22",
+            isMusicTrack = true,
+            artist = "The Weeknd",
+            musicVideoType = "MUSIC_VIDEO_TYPE_OMV"
+        )
+        val ugcVideo = VideoItem(
+            id = "zzzzzzzzzzz",
+            title = "Fan Video Edit",
+            channelName = "Fan Channel",
+            channelAvatarUrl = "",
+            thumbnailUrl = "",
+            views = "Video",
+            uploadTime = "",
+            duration = "3:10",
+            isMusicTrack = false,
+            artist = "Someone",
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC"
+        )
+
+        val filtered = MusicContentClassifier.filterPlayableAudioTracksOnly(
+            listOf(officialAudioWithWordVideo, officialMusicVideo, ugcVideo)
+        )
+        assertEquals(listOf("abcdefghijk"), filtered.map { it.id })
     }
 }

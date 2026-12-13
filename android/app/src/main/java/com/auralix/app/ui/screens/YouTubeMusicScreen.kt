@@ -251,7 +251,7 @@ fun YouTubeMusicScreen(
                                         com.auralix.app.ui.components.DoubleTapLikeArtwork(
                                             track = song,
                                             heartSize = 24.dp,
-                                            onSingleTap = { onTrackSelected(song, shelf.tracks) },
+                                            onSingleTap = { onTrackSelected(song, listOf(song)) },
                                             onLongPress = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 longPressedTrack = song to shelf.tracks
@@ -282,7 +282,7 @@ fun YouTubeMusicScreen(
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clickable { onTrackSelected(song, shelf.tracks) }
+                                                .clickable { onTrackSelected(song, listOf(song)) }
                                         ) {
                                             Text(
                                                 text = song.title,
@@ -976,6 +976,16 @@ fun YouTubeMusicScreen(
         TrackOptionsBottomSheet(
             track = track,
             onDismiss = { selectedTrackForOptions = null },
+            onPlayNext = {
+                com.auralix.app.service.PlaybackController.playNext(track)
+                selectedTrackForOptions = null
+                Toast.makeText(context, "Playing '${track.title}' next", Toast.LENGTH_SHORT).show()
+            },
+            onAddToQueue = {
+                com.auralix.app.service.PlaybackController.addToQueue(track)
+                selectedTrackForOptions = null
+                Toast.makeText(context, "Added '${track.title}' to queue", Toast.LENGTH_SHORT).show()
+            },
             onWhySeeing = {
                 selectedTrackForOptions = null
                 explanationTrack = track
@@ -1297,6 +1307,8 @@ private fun SmartTrackRow(
 private fun TrackOptionsBottomSheet(
     track: VideoItem,
     onDismiss: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
     onWhySeeing: () -> Unit,
     onShowMoreLikeThis: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -1348,6 +1360,32 @@ private fun TrackOptionsBottomSheet(
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onPlayNext)
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(Icons.Default.QueuePlayNext, contentDescription = null, tint = Color(0xFF22D3EE))
+                Text("Play Next", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onAddToQueue)
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Icon(Icons.Default.AddToQueue, contentDescription = null, tint = Color(0xFFA855F7))
+                Text("Add to Queue", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
 
             // Action 1: Why am I seeing this song?
             Row(
