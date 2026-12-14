@@ -27,7 +27,6 @@ import androidx.media.MediaBrowserServiceCompat
 import coil.ImageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
-import com.auralix.app.MainActivity
 import com.auralix.app.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -416,7 +415,9 @@ class MediaPlaybackService : MediaBrowserServiceCompat() {
     }
 
     private fun showNotification() {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+        val openAppIntent = (packageManager.getLaunchIntentForPackage(packageName) ?: Intent(Intent.ACTION_MAIN).apply {
+            setPackage(packageName)
+        }).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openAppPendingIntent = PendingIntent.getActivity(

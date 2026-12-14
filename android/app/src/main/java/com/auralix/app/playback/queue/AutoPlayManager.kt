@@ -16,7 +16,6 @@ import com.auralix.app.recommendation.RecommendationEngine
 import com.auralix.app.recommendation.SongDeduplicationEngine
 import com.auralix.app.recommendation.SongSimilarityEngine
 import com.auralix.app.recommendation.UserTasteProfile
-import com.auralix.app.service.PlaybackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -32,7 +31,8 @@ import java.util.Locale
  * while respecting pending manual queues and avoiding repetition.
  */
 class AutoPlayManager(
-    private val queueManager: QueueManager
+    private val queueManager: QueueManager,
+    private val resolvedIdLookup: (String) -> String? = { null }
 ) {
     fun replenishIfNeeded(
         currentTrack: VideoItem,
@@ -391,7 +391,7 @@ class AutoPlayManager(
         ManualMatchRepository.getManualMatch(sId, track.title, track.artist)?.let {
             if (it.length == 11) return it
         }
-        PlaybackController.getResolvedSpotifyId(track.id)?.let {
+        resolvedIdLookup(track.id)?.let {
             if (it.length == 11) return it
         }
         return try {

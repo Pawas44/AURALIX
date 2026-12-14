@@ -287,14 +287,10 @@ class PlaybackSessionManager(
     }
 
     companion object {
-        fun parseDurationSeconds(durationStr: String): Float {
-            val parts = durationStr.trim().split(":").mapNotNull { it.toIntOrNull() }
-            return when (parts.size) {
-                2 -> (parts[0] * 60 + parts[1]).toFloat()
-                3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]).toFloat()
-                else -> 0f
-            }
-        }
+        fun parseDurationSeconds(durationStr: String): Float =
+            com.auralix.app.domain.music.MusicContentClassifier.parseDurationSeconds(durationStr)
+                .coerceAtLeast(0)
+                .toFloat()
 
         fun formatSleepTimerRemaining(seconds: Int?): String {
             if (seconds == null || seconds <= 0) return ""

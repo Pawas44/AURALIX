@@ -61,6 +61,9 @@ class PlaybackSessionManagerTest {
         val session = PlaybackSessionManager(clockMs = { now })
         val dur = PlaybackSessionManager.parseDurationSeconds("3:20")
         assertEquals(200f, dur, 0.01f)
+        assertEquals(3725f, PlaybackSessionManager.parseDurationSeconds("1:02:05"), 0.01f)
+        assertEquals(0f, PlaybackSessionManager.parseDurationSeconds("bad"), 0.01f)
+        assertEquals(0f, PlaybackSessionManager.parseDurationSeconds("45"), 0.01f)
 
         session.onTrackStarted(track(), dur)
         session.setPositionAndDuration(100f, 200f)

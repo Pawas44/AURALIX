@@ -15,7 +15,6 @@ import com.google.android.gms.common.images.WebImage
 import com.auralix.app.data.ArtworkUrlHelper
 import com.auralix.app.data.UserDataRepository
 import com.auralix.app.model.VideoItem
-import com.auralix.app.service.PlaybackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +48,11 @@ object CastManager {
 
     private var castContext: CastContext? = null
     private var initialized = false
+    private var playbackStateProvider: (() -> Pair<VideoItem?, Float>)? = null
+
+    fun setPlaybackStateProvider(provider: () -> Pair<VideoItem?, Float>) {
+        playbackStateProvider = provider
+    }
 
     private val castStateListener = CastStateListener { state ->
         _castState.value = state
@@ -63,8 +67,9 @@ object CastManager {
             _isConnected.value = true
             _connectedDeviceName.value = session.castDevice?.friendlyName ?: "Cast Device"
             _statusMessage.value = "Connected to ${_connectedDeviceName.value}"
-            PlaybackController.currentTrack.value?.let { track ->
-                castTrack(track, PlaybackController.currentTimeSeconds.value)
+            val (track, positionSec) = playbackStateProvider?.invoke() ?: (null to 0f)
+            if (track != null) {
+                castTrack(track, positionSec)
             }
         }
 

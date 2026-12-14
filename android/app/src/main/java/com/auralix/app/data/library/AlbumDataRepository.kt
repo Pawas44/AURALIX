@@ -5,6 +5,7 @@ import com.auralix.app.data.music.MusicMetadataEngine
 import com.auralix.app.data.youtube.YouTubeSearchEngine
 import com.auralix.app.data.youtube.YouTubeSyncEngine
 import com.auralix.app.domain.music.MusicContentClassifier
+import com.auralix.app.model.AlbumItem
 import com.auralix.app.model.UserPlaylist
 import com.auralix.app.model.VideoItem
 import kotlinx.coroutines.Dispatchers
@@ -14,17 +15,7 @@ import org.json.JSONArray
 import java.net.URL
 import java.net.HttpURLConnection
 
-data class AlbumItem(
-    val id: String,
-    val title: String,
-    val artist: String,
-    val coverUrl: String,
-    val year: String = "2024",
-    val trackCount: Int = 0,
-    val releaseType: String = "Album", // "Album" or "Mixtape" or "EP"
-    val tracks: List<VideoItem> = emptyList(),
-    val isCurated: Boolean = false
-)
+typealias AlbumItem = com.auralix.app.model.AlbumItem
 
 object AlbumDataRepository {
 

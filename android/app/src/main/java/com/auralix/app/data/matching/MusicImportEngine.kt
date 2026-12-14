@@ -1619,13 +1619,6 @@ object MusicImportEngine {
         return best
     }
 
-    private fun parseDurationSec(str: String): Int {
-        val parts = str.trim().split(":").mapNotNull { it.toIntOrNull() }
-        return when (parts.size) {
-            1 -> parts[0]
-            2 -> parts[0] * 60 + parts[1]
-            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-            else -> 0
-        }
-    }
+    private fun parseDurationSec(str: String): Int =
+        com.auralix.app.domain.matching.YouTubeMatchScorer.parseDurationSec(str)
 }

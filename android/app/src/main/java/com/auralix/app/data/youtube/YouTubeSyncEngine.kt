@@ -3,7 +3,7 @@ package com.auralix.app.data.youtube
 import android.webkit.CookieManager
 import com.auralix.app.data.artwork.AlbumArtworkResolver
 import com.auralix.app.data.artwork.ArtworkUrlHelper
-import com.auralix.app.data.library.AlbumItem
+import com.auralix.app.model.AlbumItem
 import com.auralix.app.data.library.UserDataRepository
 import com.auralix.app.data.library.VideoRepository
 import com.auralix.app.domain.music.MusicContentClassifier

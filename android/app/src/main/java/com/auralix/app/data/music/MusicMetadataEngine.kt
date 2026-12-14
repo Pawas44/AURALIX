@@ -173,14 +173,8 @@ object MusicMetadataEngine {
         return (2.0 * matches) / ((a.length - 1) + (b.length - 1))
     }
 
-    private fun parseDurationSec(duration: String): Int {
-        val parts = duration.trim().split(":").mapNotNull { it.toIntOrNull() }
-        return when (parts.size) {
-            2 -> parts[0] * 60 + parts[1]
-            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
-            else -> 0
-        }
-    }
+    private fun parseDurationSec(duration: String): Int =
+        com.auralix.app.domain.music.MusicContentClassifier.parseDurationSeconds(duration).coerceAtLeast(0)
 
     private fun httpGetJson(urlString: String): JSONObject? {
         return try {

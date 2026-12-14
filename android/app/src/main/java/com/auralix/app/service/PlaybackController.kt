@@ -49,7 +49,10 @@ object PlaybackController {
 
     private val sessionManager = PlaybackSessionManager()
     private val queueManager = QueueManager()
-    private val autoPlayManager = AutoPlayManager(queueManager)
+    private val autoPlayManager = AutoPlayManager(
+        queueManager = queueManager,
+        resolvedIdLookup = { sessionManager.getResolvedSpotifyId(it) }
+    )
     private val playerEngine = AudioPlayerEngine(
         onOfflineModeChanged = { offline -> sessionManager.setOfflineModeActive(offline) }
     )
@@ -239,6 +242,9 @@ object PlaybackController {
     fun init(context: Context) {
         val appCtx = context.applicationContext
         appContext = appCtx
+        CastManager.setPlaybackStateProvider {
+            sessionManager.currentTrack.value to sessionManager.currentTimeSeconds.value
+        }
         UserDataRepository.init(context)
         AppSettingsRepository.init(context)
         AccountRepository.init(context)
