@@ -117,13 +117,21 @@ object GhostCacheEngine {
                 // Evict LRU files before writing new ones if limit reached
                 evictLruIfNeeded(context)
 
-                // 1. Resolve stream format from UserDataRepository engine using real YouTube ID
+                // 1. Resolve stream candidates using full extraction pipeline with real YouTube ID
                 val fetchId = if (!resolvedId.isNullOrBlank()) resolvedId else rawId
-                val format = UserDataRepository.fetchMuxedFormat18(fetchId)
-                    ?: UserDataRepository.fetchRealYouTubeAudioFormat(fetchId)
+                val candidates = com.auralix.app.data.youtube.YouTubeStreamExtractor
+                    .fetchAllCandidateAudioFormats(fetchId, context)
 
-                if (format != null && format.url.isNotBlank()) {
-                    val success = downloadSilentStream(format.url, format.userAgent, tempFile)
+                for (format in candidates) {
+                    if (tempFile.exists()) tempFile.delete()
+                    val success = downloadSilentStream(
+                        streamUrl = format.url,
+                        userAgent = format.userAgent,
+                        referer = format.referer,
+                        origin = format.origin,
+                        expectedLength = format.contentLength,
+                        outputFile = tempFile
+                    )
                     if (success && tempFile.exists() && tempFile.length() > 50_000L) {
                         if (targetFile.exists()) targetFile.delete()
                         tempFile.renameTo(targetFile)
@@ -135,6 +143,7 @@ object GhostCacheEngine {
                         }
                         Log.d(TAG, "Ghost cached successfully: ${track.title} ($rawId) [${targetFile.length()} bytes]")
                         refreshCachedSet(context)
+                        break
                     } else {
                         tempFile.delete()
                     }
@@ -150,6 +159,9 @@ object GhostCacheEngine {
     private suspend fun downloadSilentStream(
         streamUrl: String,
         userAgent: String,
+        referer: String,
+        origin: String,
+        expectedLength: Long,
         outputFile: File
     ): Boolean = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
@@ -158,8 +170,8 @@ object GhostCacheEngine {
                 connectTimeout = 12000
                 readTimeout = 25000
                 setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Referer", "https://www.youtube.com/")
-                setRequestProperty("Origin", "https://www.youtube.com")
+                if (referer.isNotBlank()) setRequestProperty("Referer", referer)
+                if (origin.isNotBlank()) setRequestProperty("Origin", origin)
                 setRequestProperty("Accept", "*/*")
                 setRequestProperty("Connection", "Keep-Alive")
             }
@@ -176,7 +188,7 @@ object GhostCacheEngine {
                     output.flush()
                 }
             }
-            true
+            expectedLength <= 0L || outputFile.length() >= (expectedLength * 9L) / 10L
         } catch (e: Exception) {
             outputFile.delete()
             false

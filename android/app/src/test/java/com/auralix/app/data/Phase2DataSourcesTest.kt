@@ -2,8 +2,10 @@ package com.auralix.app.data
 
 import com.auralix.app.data.auth.AuthRemoteDataSource
 import com.auralix.app.data.lyrics.LyricsRepositoryImpl
+import com.auralix.app.data.youtube.YouTubeBotGuardRuntime
 import com.auralix.app.data.youtube.YouTubeStreamExtractor
 import com.auralix.app.domain.repository.AudioStreamFormat
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -84,5 +86,40 @@ class Phase2DataSourcesTest {
         assertNotEquals("android_12345", enc1)
         assertEquals("Please update AURALIX to continue.", AuthRemoteDataSource.mapServerErrorMessage("found_update"))
         assertEquals("Your subscription has expired.", AuthRemoteDataSource.mapServerErrorMessage("Subscription expired"))
+    }
+
+    @Test
+    fun youTubeBotGuardRuntime_descramblesWaaChallengeAndBuildsSolvedUrl() {
+        val original = """["bfkj",["vm_script"],null,"h1","prog","trayride"]"""
+        val rawBytes = original.toByteArray(Charsets.UTF_8)
+        val scrambled = ByteArray(rawBytes.size) { idx ->
+            ((rawBytes[idx].toInt() and 0xFF) - 97).toByte()
+        }
+        val b64 = Base64.getEncoder().encodeToString(scrambled)
+        assertEquals(original, YouTubeBotGuardRuntime.descrambleWaaChallenge(b64))
+        assertNull(YouTubeBotGuardRuntime.descrambleWaaChallenge(""))
+
+        val rawUrl = "https://rr1.googlevideo.com/videoplayback?expire=9999&sparams=expire%2Cei&n=OLDNVAL&c=WEB_REMIX"
+        val solved = YouTubeBotGuardRuntime.buildSolvedStreamUrl(
+            rawUrl = rawUrl,
+            spParam = "sig",
+            solvedSig = "SOLVEDSIG==",
+            solvedN = "NEWNVAL",
+            poToken = "POT_TOKEN_123"
+        )
+        assertTrue(solved.contains("sparams=expire%2Cei"))
+        assertTrue(solved.contains("n=NEWNVAL"))
+        assertFalse(solved.contains("OLDNVAL"))
+        assertTrue(solved.contains("sig=SOLVEDSIG%3D%3D"))
+        assertTrue(solved.contains("pot=POT_TOKEN_123"))
+
+        val mobileDefault = AudioStreamFormat(
+            url = "https://example.com/m4a",
+            contentLength = 100L,
+            mimeType = "audio/mp4",
+            bitrate = 128_000
+        )
+        assertEquals("", mobileDefault.referer)
+        assertEquals("", mobileDefault.origin)
     }
 }

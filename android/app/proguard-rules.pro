@@ -21,3 +21,9 @@
 -dontwarn com.google.android.play.core.integrity.**
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.**
+
+# Preserve @JavascriptInterface bridge methods for release WebView runtimes
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

@@ -123,6 +123,7 @@ object UserDataRepository {
     private val repoScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     fun init(context: Context) {
+        com.auralix.app.data.youtube.YouTubeBotGuardRuntime.init(context)
         if (prefs != null) return
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
@@ -634,26 +635,26 @@ object UserDataRepository {
 
         var isRealStreamDownloaded = false
         val dlQuality = AppSettingsRepository.downloadQuality.value.lowercase()
-        val candidateFormats = mutableListOf<AudioStreamFormat>()
-
+        val candidateFormats = com.auralix.app.data.youtube.YouTubeStreamExtractor
+            .fetchAllCandidateAudioFormats(targetVideo.id, context)
+            .toMutableList()
         if (dlQuality == "low") {
-            // Low quality: check pure adaptive low audio stream first, then fallback to muxed 18
-            val primary = fetchRealYouTubeAudioFormat(targetVideo.id)
-            if (primary != null) candidateFormats.add(primary)
-            fetchMuxedFormat18(targetVideo.id)?.let { if (candidateFormats.none { f -> f.url == it.url }) candidateFormats.add(it) }
+            fetchMuxedFormat18(targetVideo.id)?.let { muxed ->
+                if (candidateFormats.none { it.url == muxed.url }) candidateFormats.add(muxed)
+            }
         } else {
-            // High / Medium: Format 18 AAC unthrottled or high-bitrate adaptive
-            fetchMuxedFormat18(targetVideo.id)?.let { candidateFormats.add(it) }
-            val primary = fetchRealYouTubeAudioFormat(targetVideo.id)
-            if (primary != null && candidateFormats.none { it.url == primary.url }) {
-                candidateFormats.add(primary)
+            fetchMuxedFormat18(targetVideo.id)?.let { muxed ->
+                if (candidateFormats.none { it.url == muxed.url }) {
+                    val insertIdx = candidateFormats.count { it.clientName == "WEB_REMIX" }
+                    candidateFormats.add(insertIdx, muxed)
+                }
             }
         }
 
         for (format in candidateFormats) {
             if (targetFile.exists()) targetFile.delete()
             val ok = downloadStreamToFile(context, targetVideo, format, targetFile, notifManager, channelId, notifId, batchIndex, batchTotal)
-            if (ok && targetFile.exists() && targetFile.length() > 100_000L) {
+            if (ok && targetFile.exists() && targetFile.length() > 50_000L) {
                 isRealStreamDownloaded = true
                 break
             } else {
@@ -754,6 +755,38 @@ object UserDataRepository {
         true
     }
 
+    private fun openStreamConnection(
+        streamUrl: String,
+        format: AudioStreamFormat,
+        rangeHeader: String? = null
+    ): HttpURLConnection {
+        var currentUrl = streamUrl
+        for (hop in 0..5) {
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", format.userAgent)
+                if (format.referer.isNotBlank()) setRequestProperty("Referer", format.referer)
+                if (format.origin.isNotBlank()) setRequestProperty("Origin", format.origin)
+                if (!rangeHeader.isNullOrBlank()) setRequestProperty("Range", rangeHeader)
+                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                setRequestProperty("Connection", "Keep-Alive")
+            }
+            val code = conn.responseCode
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) return conn
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                continue
+            }
+            return conn
+        }
+        throw java.io.IOException("Too many redirects for $streamUrl")
+    }
+
     private suspend fun downloadStreamToFile(
         context: Context,
         video: VideoItem,
@@ -768,101 +801,133 @@ object UserDataRepository {
         val tempFile = File(targetFile.parentFile, "${video.id}.tmp")
         try {
             if (tempFile.exists()) tempFile.delete()
-            val url = format.url
-            val userAgent = format.userAgent
             val totalBytes = if (format.contentLength > 0L) format.contentLength else 0L
+            var downloaded = 0L
+            var lastNotifUpdate = 0L
+            val buffer = ByteArray(64 * 1024)
 
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 30000
-                setRequestProperty("User-Agent", userAgent)
-                setRequestProperty("Referer", "https://www.youtube.com/")
-                setRequestProperty("Origin", "https://www.youtube.com")
-                setRequestProperty("Accept", "*/*")
-                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-                setRequestProperty("Connection", "Keep-Alive")
+            suspend fun emitProgress(expectedTotal: Long) {
+                val now = System.currentTimeMillis()
+                if (now - lastNotifUpdate <= 300) return
+                lastNotifUpdate = now
+                val percent = ((downloaded * 100) / expectedTotal.coerceAtLeast(1L)).toInt().coerceIn(1, 99)
+                val mbNow = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
+                val mbTotal = String.format(java.util.Locale.US, "%.1f", expectedTotal / (1024f * 1024f))
+
+                _currentDownload.value = DownloadTask(
+                    videoId = video.id,
+                    title = video.title,
+                    artist = video.artist.ifBlank { video.channelName },
+                    thumbnailUrl = video.thumbnailUrl,
+                    progress = percent,
+                    bytesText = "$mbNow MB / $mbTotal MB",
+                    isComplete = false,
+                    isPaused = isDownloadPaused.get(),
+                    totalTracksInBatch = batchTotal,
+                    currentBatchIndex = batchIndex
+                )
+                if (_batchDownload.value != null) {
+                    _batchDownload.value = _batchDownload.value?.copy(currentSongProgress = percent)
+                }
+                try {
+                    val notif = androidx.core.app.NotificationCompat.Builder(context, channelId)
+                        .setContentTitle("Downloading: ${video.title}")
+                        .setContentText("$percent% ($mbNow MB / $mbTotal MB)")
+                        .setSmallIcon(android.R.drawable.stat_sys_download)
+                        .setProgress(100, percent, false)
+                        .setOngoing(true)
+                        .setOnlyAlertOnce(true)
+                        .build()
+                    notifManager?.notify(notifId, notif)
+                } catch (_: Exception) {}
             }
 
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                android.util.Log.w("UserDataRepository", "downloadStreamToFile HTTP code $code for ${video.id}")
-                return@withContext false
+            suspend fun pipeConnection(conn: HttpURLConnection, output: java.io.OutputStream, expectedTotal: Long): Long {
+                var written = 0L
+                conn.inputStream.use { input ->
+                    var bytesRead: Int
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        if (isDownloadCancelled.get()) return -1L
+                        while (isDownloadPaused.get()) {
+                            kotlinx.coroutines.delay(200)
+                            if (isDownloadCancelled.get()) return -1L
+                        }
+                        output.write(buffer, 0, bytesRead)
+                        downloaded += bytesRead
+                        written += bytesRead
+                        emitProgress(expectedTotal)
+                    }
+                }
+                return written
             }
 
-            val expectedTotal = if (totalBytes > 0L) totalBytes else {
-                val cl = conn.contentLengthLong
+            // Attempt 1: single GET (full multi-MB stream for BotGuard/WEB_REMIX)
+            var singleConn: HttpURLConnection? = openStreamConnection(format.url, format, rangeHeader = null)
+            val singleCode = singleConn!!.responseCode
+            var useChunkedRange = singleCode !in 200..299
+            var expectedTotal = if (totalBytes > 0L) totalBytes else {
+                val cl = singleConn.contentLengthLong
                 if (cl > 0L) cl else 10_000_000L
             }
 
-            var downloaded = 0L
-            var lastNotifUpdate = 0L
+            java.io.FileOutputStream(tempFile).use { output ->
+                if (!useChunkedRange) {
+                    val piped = pipeConnection(singleConn!!, output, expectedTotal)
+                    singleConn.disconnect()
+                    singleConn = null
+                    if (piped < 0L) {
+                        try { if (tempFile.exists()) tempFile.delete() } catch (_: Exception) {}
+                        return@withContext false
+                    }
+                    if (totalBytes > 0L && downloaded < totalBytes) {
+                        useChunkedRange = true
+                    }
+                } else {
+                    android.util.Log.w("UserDataRepository", "Single GET HTTP $singleCode for ${video.id} (${format.clientName}); retrying ranged chunks")
+                    singleConn?.disconnect()
+                    singleConn = null
+                }
 
-            conn.inputStream.use { input ->
-                java.io.FileOutputStream(tempFile).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        if (isDownloadCancelled.get()) {
-                            try { if (tempFile.exists()) tempFile.delete() } catch (ignored: Exception) {}
-                            return@withContext false
+                // Attempt 2: ranged 512KB chunk fallback (required by some mobile endpoints)
+                if (useChunkedRange) {
+                    val chunkSize = 512L * 1024L
+                    while (totalBytes == 0L || downloaded < totalBytes) {
+                        val end = if (totalBytes > 0L) {
+                            minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
+                        } else {
+                            downloaded + chunkSize - 1L
                         }
-
-                        while (isDownloadPaused.get()) {
-                            kotlinx.coroutines.delay(200)
-                            if (isDownloadCancelled.get()) {
-                                try { if (tempFile.exists()) tempFile.delete() } catch (ignored: Exception) {}
+                        val chunkConn = openStreamConnection(format.url, format, rangeHeader = "bytes=$downloaded-$end")
+                        try {
+                            val cCode = chunkConn.responseCode
+                            if (cCode !in 200..299) {
+                                android.util.Log.w("UserDataRepository", "Chunk GET HTTP $cCode at $downloaded for ${video.id} (${format.clientName})")
+                                break
+                            }
+                            if (totalBytes == 0L) {
+                                val cr = chunkConn.getHeaderField("Content-Range")
+                                val crTotal = cr?.substringAfter('/')?.toLongOrNull()
+                                if (crTotal != null && crTotal > 0L) expectedTotal = crTotal
+                            }
+                            val written = pipeConnection(chunkConn, output, expectedTotal)
+                            if (written < 0L) {
+                                try { if (tempFile.exists()) tempFile.delete() } catch (_: Exception) {}
                                 return@withContext false
                             }
-                        }
-
-                        output.write(buffer, 0, bytesRead)
-                        downloaded += bytesRead
-
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifUpdate > 300) {
-                            lastNotifUpdate = now
-                            val percent = ((downloaded * 100) / expectedTotal).toInt().coerceIn(1, 99)
-                            val mbNow = String.format(java.util.Locale.US, "%.1f", downloaded / (1024f * 1024f))
-                            val mbTotal = String.format(java.util.Locale.US, "%.1f", expectedTotal / (1024f * 1024f))
-
-                            _currentDownload.value = DownloadTask(
-                                videoId = video.id,
-                                title = video.title,
-                                artist = video.artist.ifBlank { video.channelName },
-                                thumbnailUrl = video.thumbnailUrl,
-                                progress = percent,
-                                bytesText = "$mbNow MB / $mbTotal MB",
-                                isComplete = false,
-                                isPaused = isDownloadPaused.get(),
-                                totalTracksInBatch = batchTotal,
-                                currentBatchIndex = batchIndex
-                            )
-                            if (_batchDownload.value != null) {
-                                _batchDownload.value = _batchDownload.value?.copy(
-                                    currentSongProgress = percent
-                                )
-                            }
-
-                            try {
-                                val notif = androidx.core.app.NotificationCompat.Builder(context, channelId)
-                                    .setContentTitle("Downloading: ${video.title}")
-                                    .setContentText("$percent% ($mbNow MB / $mbTotal MB)")
-                                    .setSmallIcon(android.R.drawable.stat_sys_download)
-                                    .setProgress(100, percent, false)
-                                    .setOngoing(true)
-                                    .setOnlyAlertOnce(true)
-                                    .build()
-                                notifManager?.notify(notifId, notif)
-                            } catch (e: Exception) {}
+                            if (written == 0L) break
+                            if (totalBytes == 0L && downloaded >= expectedTotal && expectedTotal != 10_000_000L) break
+                            if (written < chunkSize && totalBytes == 0L) break
+                        } finally {
+                            chunkConn.disconnect()
                         }
                     }
                 }
             }
 
-            if (tempFile.exists() && tempFile.length() > 100_000L) {
+            if (tempFile.exists() && tempFile.length() > 50_000L && (totalBytes == 0L || tempFile.length() >= (totalBytes * 9L) / 10L)) {
                 if (targetFile.exists()) targetFile.delete()
                 val renamed = tempFile.renameTo(targetFile)
-                renamed || (targetFile.exists() && targetFile.length() > 100_000L)
+                renamed || (targetFile.exists() && targetFile.length() > 50_000L)
             } else {
                 if (tempFile.exists()) tempFile.delete()
                 false

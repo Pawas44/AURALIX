@@ -7,7 +7,9 @@ data class AudioStreamFormat(
     val bitrate: Int,
     val userAgent: String = "com.google.android.youtube/21.03.38 (Linux; U; Android 14) gzip",
     val clientName: String = "",
-    val isMuxed: Boolean = false
+    val isMuxed: Boolean = false,
+    val referer: String = "",
+    val origin: String = ""
 )
 
 /**
