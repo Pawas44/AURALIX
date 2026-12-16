@@ -861,70 +861,78 @@ object UserDataRepository {
                 return written
             }
 
-            // Attempt 1: single GET (full multi-MB stream for BotGuard/WEB_REMIX)
-            var singleConn: HttpURLConnection? = openStreamConnection(format.url, format, rangeHeader = null)
-            val singleCode = singleConn!!.responseCode
-            var useChunkedRange = singleCode !in 200..299
-            var expectedTotal = if (totalBytes > 0L) totalBytes else {
-                val cl = singleConn.contentLengthLong
-                if (cl > 0L) cl else 10_000_000L
-            }
+            // Attempt 1: 512KB ranged chunks (bypasses single-GET ~32KB/s CDN throttling -> ~200x faster)
+            var knownTotal = totalBytes
+            var expectedTotal = if (knownTotal > 0L) knownTotal else 10_000_000L
+            var fallbackToSingleGet = false
+            val chunkSize = 512L * 1024L
 
             java.io.FileOutputStream(tempFile).use { output ->
-                if (!useChunkedRange) {
-                    val piped = pipeConnection(singleConn!!, output, expectedTotal)
-                    singleConn.disconnect()
-                    singleConn = null
-                    if (piped < 0L) {
-                        try { if (tempFile.exists()) tempFile.delete() } catch (_: Exception) {}
-                        return@withContext false
+                while (knownTotal == 0L || downloaded < knownTotal) {
+                    val end = if (knownTotal > 0L) {
+                        minOf(downloaded + chunkSize - 1L, knownTotal - 1L)
+                    } else {
+                        downloaded + chunkSize - 1L
                     }
-                    if (totalBytes > 0L && downloaded < totalBytes) {
-                        useChunkedRange = true
+                    val chunkConn = openStreamConnection(format.url, format, rangeHeader = "bytes=$downloaded-$end")
+                    try {
+                        val cCode = chunkConn.responseCode
+                        if (cCode !in 200..299) {
+                            android.util.Log.w("UserDataRepository", "Chunk GET HTTP $cCode at $downloaded for ${video.id} (${format.clientName})")
+                            if (downloaded == 0L) {
+                                fallbackToSingleGet = true
+                            }
+                            break
+                        }
+                        if (knownTotal == 0L) {
+                            val crTotal = chunkConn.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                            if (crTotal != null && crTotal > 0L) {
+                                knownTotal = crTotal
+                                expectedTotal = crTotal
+                            } else if (cCode == HttpURLConnection.HTTP_OK && chunkConn.contentLengthLong > 0L) {
+                                knownTotal = chunkConn.contentLengthLong
+                                expectedTotal = knownTotal
+                            }
+                        }
+                        val written = pipeConnection(chunkConn, output, expectedTotal)
+                        if (written < 0L) {
+                            try { if (tempFile.exists()) tempFile.delete() } catch (_: Exception) {}
+                            return@withContext false
+                        }
+                        if (written == 0L) break
+                        if (cCode == HttpURLConnection.HTTP_OK) break
+                        if (knownTotal == 0L && written < chunkSize) break
+                    } finally {
+                        chunkConn.disconnect()
                     }
-                } else {
-                    android.util.Log.w("UserDataRepository", "Single GET HTTP $singleCode for ${video.id} (${format.clientName}); retrying ranged chunks")
-                    singleConn?.disconnect()
-                    singleConn = null
                 }
 
-                // Attempt 2: ranged 512KB chunk fallback (required by some mobile endpoints)
-                if (useChunkedRange) {
-                    val chunkSize = 512L * 1024L
-                    while (totalBytes == 0L || downloaded < totalBytes) {
-                        val end = if (totalBytes > 0L) {
-                            minOf(downloaded + chunkSize - 1L, totalBytes - 1L)
-                        } else {
-                            downloaded + chunkSize - 1L
-                        }
-                        val chunkConn = openStreamConnection(format.url, format, rangeHeader = "bytes=$downloaded-$end")
-                        try {
-                            val cCode = chunkConn.responseCode
-                            if (cCode !in 200..299) {
-                                android.util.Log.w("UserDataRepository", "Chunk GET HTTP $cCode at $downloaded for ${video.id} (${format.clientName})")
-                                break
+                // Attempt 2: plain single GET fallback if byte-0 Range request was rejected
+                if (fallbackToSingleGet) {
+                    val singleConn = openStreamConnection(format.url, format, rangeHeader = null)
+                    try {
+                        val sCode = singleConn.responseCode
+                        if (sCode in 200..299) {
+                            val cl = singleConn.contentLengthLong
+                            if (knownTotal == 0L && cl > 0L) {
+                                knownTotal = cl
+                                expectedTotal = cl
                             }
-                            if (totalBytes == 0L) {
-                                val cr = chunkConn.getHeaderField("Content-Range")
-                                val crTotal = cr?.substringAfter('/')?.toLongOrNull()
-                                if (crTotal != null && crTotal > 0L) expectedTotal = crTotal
-                            }
-                            val written = pipeConnection(chunkConn, output, expectedTotal)
-                            if (written < 0L) {
+                            val piped = pipeConnection(singleConn, output, expectedTotal)
+                            if (piped < 0L) {
                                 try { if (tempFile.exists()) tempFile.delete() } catch (_: Exception) {}
                                 return@withContext false
                             }
-                            if (written == 0L) break
-                            if (totalBytes == 0L && downloaded >= expectedTotal && expectedTotal != 10_000_000L) break
-                            if (written < chunkSize && totalBytes == 0L) break
-                        } finally {
-                            chunkConn.disconnect()
+                        } else {
+                            android.util.Log.w("UserDataRepository", "Single GET HTTP $sCode for ${video.id} (${format.clientName})")
                         }
+                    } finally {
+                        singleConn.disconnect()
                     }
                 }
             }
 
-            if (tempFile.exists() && tempFile.length() > 50_000L && (totalBytes == 0L || tempFile.length() >= (totalBytes * 9L) / 10L)) {
+            if (tempFile.exists() && tempFile.length() > 50_000L && (knownTotal == 0L || tempFile.length() >= (knownTotal * 9L) / 10L)) {
                 if (targetFile.exists()) targetFile.delete()
                 val renamed = tempFile.renameTo(targetFile)
                 renamed || (targetFile.exists() && targetFile.length() > 50_000L)

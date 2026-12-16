@@ -22,8 +22,9 @@
 -dontwarn javax.annotation.**
 -dontwarn org.codehaus.mojo.**
 
-# Preserve @JavascriptInterface bridge methods for release WebView runtimes
--keepattributes JavascriptInterface
+# Preserve @JavascriptInterface bridge methods and annotations for release WebView runtimes
+-keepattributes *Annotation*
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class com.auralix.app.data.youtube.YouTubeBotGuardRuntime$AndroidBgBridge { *; }

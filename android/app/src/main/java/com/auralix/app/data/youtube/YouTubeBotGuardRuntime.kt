@@ -2,13 +2,18 @@ package com.auralix.app.data.youtube
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.annotation.Keep
 import com.auralix.app.domain.repository.AudioStreamFormat
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -259,10 +264,21 @@ object YouTubeBotGuardRuntime {
 
                 var poToken = mintPoTokenLocked(videoId)
                 if (poToken.isNullOrBlank()) {
-                    // Minter might have expired/errored; reset once and retry
+                    Log.w(TAG, "mintPoTokenLocked returned null for $videoId, resetting session")
                     invalidateSessionLocked()
-                    if (!ensureMinterReadyLocked()) return@withContext emptyList()
-                    poToken = mintPoTokenLocked(videoId) ?: return@withContext emptyList()
+                    if (!ensureWebViewLoadedLocked(ctx)) {
+                        Log.w(TAG, "WebView reload failed after mint failure")
+                        return@withContext emptyList()
+                    }
+                    if (!ensureMinterReadyLocked()) {
+                        Log.w(TAG, "ensureMinterReadyLocked failed after session reset")
+                        return@withContext emptyList()
+                    }
+                    poToken = mintPoTokenLocked(videoId)
+                    if (poToken.isNullOrBlank()) {
+                        Log.w(TAG, "mintPoTokenLocked failed twice for $videoId")
+                        return@withContext emptyList()
+                    }
                 }
 
                 val candidates = fetchWebRemixCipherCandidates(videoId, cachedVisitorData, sts, poToken)
@@ -444,7 +460,7 @@ object YouTubeBotGuardRuntime {
                     AndroidBgBridge.onError(reqId, 'webPo empty');
                     return;
                   }
-                  var norm = integrityToken.replace(/-/g, '+').replace(/_/g, '/');
+                  var norm = integrityToken.split('-').join('+').split('_').join('/');
                   var bin = atob(norm);
                   var bytes = new Uint8Array(bin.length);
                   for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -469,7 +485,7 @@ object YouTubeBotGuardRuntime {
                   var raw = await window.__auralixMinter(new TextEncoder().encode(binding));
                   var s = '';
                   for (var i = 0; i < raw.length; i++) s += String.fromCharCode(raw[i]);
-                  var b64 = btoa(s).replace(/\\+/g, '-').replace(/\\//g, '_');
+                  var b64 = btoa(s).split('+').join('-').split('/').join('_');
                   AndroidBgBridge.onResult(reqId, b64);
                 } catch (e) {
                   AndroidBgBridge.onError(reqId, 'mint: ' + e);
@@ -525,18 +541,15 @@ object YouTubeBotGuardRuntime {
                     cacheMode = WebSettings.LOAD_DEFAULT
                     userAgentString = WEB_UA
                 }
-                addJavascriptInterface(object {
-                    @JavascriptInterface
-                    fun onResult(reqId: String, value: String?) {
-                        pendingCallbacks.remove(reqId)?.complete(value)
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                        if (consoleMessage != null && consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            Log.w(TAG, "WebView console ERROR: ${consoleMessage.message()} (${consoleMessage.lineNumber()})")
+                        }
+                        return true
                     }
-
-                    @JavascriptInterface
-                    fun onError(reqId: String, error: String?) {
-                        Log.w(TAG, "JS bridge error [$reqId]: $error")
-                        pendingCallbacks.remove(reqId)?.complete(null)
-                    }
-                }, "AndroidBgBridge")
+                }
+                addJavascriptInterface(AndroidBgBridge(), "AndroidBgBridge")
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(
                         view: WebView?,
@@ -555,6 +568,22 @@ object YouTubeBotGuardRuntime {
                     override fun onPageFinished(view: WebView?, url: String?) {
                         pageReadyDeferred?.complete(true)
                     }
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean = true
+
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        Log.e(TAG, "WebView render process gone (didCrash=${if (Build.VERSION.SDK_INT >= 26) detail?.didCrash() else null})")
+                        invalidateSessionLocked()
+                        webView = null
+                        pageReadyDeferred = null
+                        return true
+                    }
                 }
                 webView = this
             }
@@ -571,6 +600,20 @@ object YouTubeBotGuardRuntime {
             }
         }
         return ok
+    }
+
+    @Keep
+    private class AndroidBgBridge {
+        @JavascriptInterface
+        fun onResult(reqId: String, value: String?) {
+            pendingCallbacks.remove(reqId)?.complete(value)
+        }
+
+        @JavascriptInterface
+        fun onError(reqId: String, error: String?) {
+            Log.w(TAG, "JS bridge error [$reqId]: $error")
+            pendingCallbacks.remove(reqId)?.complete(null)
+        }
     }
 
     private fun assetJsResponse(ctx: Context, assetPath: String): WebResourceResponse {
@@ -602,12 +645,30 @@ object YouTubeBotGuardRuntime {
         val reqId = UUID.randomUUID().toString()
         val deferred = CompletableDeferred<String?>()
         pendingCallbacks[reqId] = deferred
-        val script = jsCall(reqId)
+        val script = "try { ${jsCall(reqId)} } catch(e) { if (typeof AndroidBgBridge !== 'undefined') AndroidBgBridge.onError(${JSONObject.quote(reqId)}, String(e)); }"
         withContext(Dispatchers.Main) {
+            try {
+                wv.onResume()
+                wv.resumeTimers()
+            } catch (_: Exception) {}
             wv.evaluateJavascript(script, null)
         }
         val res = withTimeoutOrNull(timeoutMs) { deferred.await() }
-        pendingCallbacks.remove(reqId)
+        if (res == null) {
+            val wasPending = pendingCallbacks.remove(reqId) != null
+            if (wasPending) {
+                Log.w(TAG, "JS call timed out after ${timeoutMs}ms: ${script.take(80)}")
+            }
+            // Drop wedged WebView so next call recreates a clean Chromium renderer
+            withContext(Dispatchers.Main) {
+                try { webView?.destroy() } catch (_: Exception) {}
+                webView = null
+                pageReadyDeferred = null
+            }
+            invalidateSessionLocked()
+        } else {
+            pendingCallbacks.remove(reqId)
+        }
         return res
     }
 
@@ -745,7 +806,9 @@ object YouTubeBotGuardRuntime {
         ) ?: return null
         return try {
             val arr = JSONArray(resp)
-            val tok = arr.optString(0).takeIf { it.isNotBlank() && it != "null" } ?: return null
+            val tok = arr.optString(0).takeIf { it.isNotBlank() && it != "null" }
+            ?: arr.optString(3).takeIf { it.isNotBlank() && it != "null" }
+            ?: return null
             val ttl = arr.optLong(1, 3600L)
             tok to ttl
         } catch (e: Exception) {
